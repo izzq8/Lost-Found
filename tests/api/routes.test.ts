@@ -377,6 +377,30 @@ test("Daftar notifikasi memakai ID akun dari sesi dan batas dari query", async (
   assert.deepEqual((await result.json()).data, []);
 });
 
+test("Hitungan lonceng bisa mengambil jumlah terbaru dari sesi tanpa memuat daftar", async () => {
+  const { GET } = load("../../src/app/api/notifications/route.ts");
+  let unreadCount = 0;
+  prisma.notification = {
+    count: ({ where }: { where: unknown }) => {
+      assert.deepEqual(where, { userId: user.user.id, isRead: false });
+      return unreadCount;
+    },
+  };
+  const request = () => new Request(origin + "/api/notifications?view=unread-count&userId=lain");
+  const unauthenticated = await GET(request(), staticContext);
+  assert.equal(unauthenticated.status, 401);
+
+  const readBadge = async () => {
+    const response = await withSession(user, () => GET(request(), staticContext));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    return (await response.json()).data;
+  };
+  assert.deepEqual(await readBadge(), { unreadCount: 0 });
+  unreadCount = 2;
+  assert.deepEqual(await readBadge(), { unreadCount: 2 });
+});
+
 test("Admin dapat membuat kode pendaftaran dari rute POST statis", async () => {
   const { POST } = load("../../src/app/api/admin/enrollment/route.ts");
   const events: string[] = [];

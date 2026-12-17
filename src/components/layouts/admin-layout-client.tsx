@@ -13,7 +13,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { markAllNotificationsAsRead, getRecentNotifications } from "@/features/notifications/client/notifications.api";
 import { getNotificationHref } from "@/features/notifications/notification-href";
-import { useRealtimeRefresh } from "@/hooks/use-realtime-refresh";
+import { useNotificationBadge } from "@/features/notifications/client/use-notification-badge";
 
 type AdminMenuItem = {
   icon: LucideIcon;
@@ -168,7 +168,7 @@ function SidebarContent({
   );
 }
 
-export default function AdminLayoutClient({ children, currentUser, unreadCount, pendingReportsCount, pendingClaimsCount, pendingFoundMatchCount }: AdminLayoutClientProps) {
+export default function AdminLayoutClient({ children, currentUser, unreadCount: initialUnreadCount, pendingReportsCount, pendingClaimsCount, pendingFoundMatchCount }: AdminLayoutClientProps) {
   const menuGroups = getMenuGroups({ reports: pendingReportsCount, claims: pendingClaimsCount, foundMatch: pendingFoundMatchCount });
   const pathname = usePathname();
   const router = useRouter();
@@ -194,12 +194,7 @@ export default function AdminLayoutClient({ children, currentUser, unreadCount, 
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  // Langganan pembaruan waktu nyata
-  useRealtimeRefresh({
-    tables: [{ table: "notifications", event: "INSERT", filter: `user_id=eq.${currentUser.id}` }],
-    onEvent: () => router.refresh(),
-    debounceMs: 1500,
-  });
+  const unreadCount = useNotificationBadge(currentUser.id, initialUnreadCount, () => router.refresh());
 
   const isActive = (href: string) => {
     if (href === "/admin") return pathname === "/admin";
@@ -220,7 +215,9 @@ export default function AdminLayoutClient({ children, currentUser, unreadCount, 
       try {
         const items = await getRecentNotifications(8);
         setNotifItems(items);
-        if (unreadCount > 0 && (await markAllNotificationsAsRead()).success) router.refresh();
+        if (unreadCount > 0 || items.some((item) => !item.isRead)) {
+          await markAllNotificationsAsRead();
+        }
       } catch {
         setNotifError(true);
       } finally {

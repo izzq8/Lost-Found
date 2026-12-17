@@ -1,11 +1,22 @@
 import { request, submit } from "@/lib/http/client";
+import { mutate } from "swr";
 
-export function markNotificationAsRead(id: string) {
-  return submit(`/api/notifications/${id}/read`, "PATCH");
+export const unreadNotificationsUrl = "/api/notifications?view=unread-count";
+
+function refreshUnreadCounts() {
+  return mutate((key) => Array.isArray(key) && key[0] === unreadNotificationsUrl);
 }
 
-export function markAllNotificationsAsRead() {
-  return submit("/api/notifications/read-all", "PATCH");
+export async function markNotificationAsRead(id: string) {
+  const result = await submit(`/api/notifications/${id}/read`, "PATCH");
+  if (result.success) void refreshUnreadCounts();
+  return result;
+}
+
+export async function markAllNotificationsAsRead() {
+  const result = await submit("/api/notifications/read-all", "PATCH");
+  if (result.success) void refreshUnreadCounts();
+  return result;
 }
 
 export function getRecentNotifications(limit = 5) {

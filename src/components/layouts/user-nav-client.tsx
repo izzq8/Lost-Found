@@ -12,7 +12,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { markAllNotificationsAsRead, getRecentNotifications } from '@/features/notifications/client/notifications.api';
 import { getNotificationHref } from '@/features/notifications/notification-href';
-import { useRealtimeRefresh } from '@/hooks/use-realtime-refresh';
+import { useNotificationBadge } from '@/features/notifications/client/use-notification-badge';
 
 const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', href: '/dashboard' },
@@ -36,7 +36,7 @@ interface UserNavClientProps {
   totalActionableBadge?: number;
 }
 
-export default function UserNavClient({ currentUser, unreadCount = 0, totalActionableBadge = 0 }: UserNavClientProps) {
+export default function UserNavClient({ currentUser, unreadCount: initialUnreadCount = 0, totalActionableBadge = 0 }: UserNavClientProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -66,12 +66,7 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
     setOpenDropdown(null);
   }
 
-  // Langganan pembaruan waktu nyata
-  useRealtimeRefresh({
-    tables: [{ table: "notifications", event: "INSERT", filter: `user_id=eq.${currentUser.id}` }],
-    onEvent: () => router.refresh(),
-    debounceMs: 2000,
-  });
+  const unreadCount = useNotificationBadge(currentUser.id, initialUnreadCount, () => router.refresh());
 
   const isActive = (href: string) => {
     if (href === '/dashboard') return pathname === '/dashboard';
@@ -104,7 +99,9 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
         const items = await getRecentNotifications(8);
         setLoadedAt(Date.now());
         setNotifItems(items);
-        if (unreadCount > 0 && (await markAllNotificationsAsRead()).success) router.refresh();
+        if (unreadCount > 0 || items.some((item) => !item.isRead)) {
+          await markAllNotificationsAsRead();
+        }
       } catch {
         setNotifError(true);
       } finally {
