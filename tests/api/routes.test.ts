@@ -13,6 +13,16 @@ const origin = "https://uji.invalid";
 const id = "2b47e841-f654-4143-9955-7ff468c06cdc";
 process.env.NEXT_PUBLIC_SUPABASE_URL = origin;
 const prisma: Record<string, unknown> = {};
+const photoStorage: {
+  upload: (path: string) => Promise<{
+    data: { path: string } | null;
+    error: { message: string } | null;
+  }>;
+  remove: (paths: string[]) => Promise<{ error: null }>;
+} = {
+  upload: async () => ({ data: null, error: { message: "Bucket not found" } }),
+  remove: async () => ({ error: null }),
+};
 replaceModule("server-only", {});
 replaceModule("../../src/server/database/client.ts", { prisma });
 replaceModule("../../src/lib/supabase/server.ts", {
@@ -20,6 +30,8 @@ replaceModule("../../src/lib/supabase/server.ts", {
 });
 replaceModule("../../src/lib/supabase/admin.ts", {
   supabaseAdmin: { storage: { from: () => ({
+    ...photoStorage,
+    getPublicUrl: (path: string) => ({ data: { publicUrl: origin + "/storage/v1/object/public/report-images/" + path } }),
     createSignedUrls: async (paths: string[]) => ({
       data: paths.map(path => ({ path, signedUrl: origin + "/signed/" + path })),
     }),
@@ -40,6 +52,173 @@ const user = session("USER");
 const staticContext = { params: undefined };
 const dynamicContext = { params: Promise.resolve({ id }) };
 const post = (source = origin) => new Request(origin, { method: "POST", headers: { origin: source } });
+
+test("Laporan gagal disimpan jika sebagian foto gagal terunggah", async () => {
+  const { POST } = load("../../src/app/api/reports/route.ts");
+  const originalUpload = photoStorage.upload;
+  const originalRemove = photoStorage.remove;
+  let attempts = 0;
+  let wroteReport = false;
+  let uploadedPath = "";
+  const removed: string[] = [];
+  prisma.$transaction = async () => { wroteReport = true; return { id }; };
+  photoStorage.upload = async path => {
+    if (++attempts === 1) {
+      uploadedPath = path;
+      return { data: { path }, error: null };
+    }
+    return { data: null, error: { message: "Bucket not found" } };
+  };
+  photoStorage.remove = async paths => {
+    removed.push(...paths);
+    return { error: null };
+  };
+
+  try {
+    const body = new FormData();
+    body.set("type", "FOUND");
+    body.set("itemName", "Buku");
+    body.set("categoryId", id);
+    body.set("location", "Kelas");
+    body.set("date", "2026-01-01");
+    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff);
+    body.append("images", new File([jpeg], "satu.jpg", { type: "image/jpeg" }));
+    body.append("images", new File([jpeg], "dua.jpg", { type: "image/jpeg" }));
+    const request = new Request(origin + "/api/reports", {
+      method: "POST", headers: { origin }, body,
+    });
+    const response = await withSession(user, () => POST(request, staticContext));
+    assert.equal(response.status, 503);
+    assert.equal(wroteReport, false);
+    assert.deepEqual(removed, [uploadedPath]);
+  } finally {
+    photoStorage.upload = originalUpload;
+    photoStorage.remove = originalRemove;
+  }
+});
+
+test("Laporan baru mengirim notifikasi ke admin aktif di transaksi yang sama", async () => {
+  const { POST } = load("../../src/app/api/reports/route.ts");
+  const messages: object[] = [];
+  prisma.$transaction = (run: (tx: object) => Promise<unknown>) => run({
+    report: { count: () => 0, create: () => ({ id }) },
+    auditLog: { create: () => {} },
+    profile: {
+      findMany: ({ where }: { where: unknown }) => {
+        assert.deepEqual(where, { role: "ADMIN", status: "ACTIVE", id: { not: user.user.id } });
+        return [{ id: "admin-1" }, { id: "admin-2" }];
+      },
+    },
+    notification: { createMany: ({ data }: { data: object[] }) => messages.push(...data) },
+  });
+  const body = new FormData();
+  body.set("type", "LOST");
+  body.set("itemName", "Buku");
+  body.set("categoryId", id);
+  body.set("location", "Kelas");
+  body.set("date", "2026-01-01");
+  const request = new Request(origin + "/api/reports", {
+    method: "POST", headers: { origin }, body,
+  });
+  const response = await withSession(user, () => POST(request, staticContext));
+  assert.equal(response.status, 201);
+  assert.deepEqual(messages, ["admin-1", "admin-2"].map(userId => ({
+    userId,
+    type: "REPORT_SUBMITTED",
+    message: 'Laporan barang hilang baru untuk "Buku" menunggu verifikasi.',
+    data: { reportId: id },
+  })));
+});
+
+test("Verifikasi barang ditemukan memerlukan foto penerimaan", async () => {
+  const { POST } = load("../../src/app/api/admin/reports/[id]/verify/route.ts");
+  prisma.report = { findUnique: () => ({ id, type: "FOUND", status: "PENDING" }) };
+  let changed = false;
+  prisma.$transaction = async () => { changed = true; };
+  const request = new Request(origin + "/api/admin/reports/" + id + "/verify", {
+    method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}",
+  });
+  const response = await withSession(admin, () => POST(request, dynamicContext));
+  assert.equal(response.status, 400);
+  assert.equal(changed, false);
+});
+
+test("Foto penerimaan yang berhasil diunggah disimpan saat verifikasi FOUND", async () => {
+  const { POST: upload } = load("../../src/app/api/uploads/documentation/route.ts");
+  const { POST: verify } = load("../../src/app/api/admin/reports/[id]/verify/route.ts");
+  const originalUpload = photoStorage.upload;
+  const receipt = () => {
+    const body = new FormData();
+    body.set("storagePath", "received/" + id);
+    body.set("file", new File([Uint8Array.of(0xff, 0xd8, 0xff)], "foto.jpg", { type: "image/jpeg" }));
+    return new Request(origin + "/api/uploads/documentation", {
+      method: "POST", headers: { origin }, body,
+    });
+  };
+  const unavailable = await withSession(admin, () => upload(receipt(), staticContext));
+  assert.equal(unavailable.status, 503);
+
+  let storedObject = "";
+  photoStorage.upload = async path => {
+    storedObject = path;
+    return { data: { path }, error: null };
+  };
+  try {
+    const photo = await withSession(admin, () => upload(receipt(), staticContext));
+    assert.equal(photo.status, 201);
+    const { data: { url } } = await photo.json();
+    assert.match(storedObject, new RegExp("^received/" + id + "/"));
+
+    prisma.report = { findUnique: () => ({ id, type: "FOUND", status: "PENDING" }) };
+    let storedReceipt = false;
+    prisma.$transaction = (run: (tx: object) => Promise<void>) => run({
+      report: { update: () => {} },
+      reportImage: {
+        create: ({ data }: { data: unknown }) => {
+          assert.deepEqual(data, { reportId: id, url, fileName: storedObject });
+          storedReceipt = true;
+        },
+      },
+      notification: { create: () => {} },
+      auditLog: { create: () => {} },
+    });
+    const request = new Request(origin + "/api/admin/reports/" + id + "/verify", {
+      method: "POST", headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ receivedPhotoUrl: url }),
+    });
+    const response = await withSession(admin, () => verify(request, dynamicContext));
+    assert.equal(response.status, 200);
+    assert.equal(storedReceipt, true);
+  } finally {
+    photoStorage.upload = originalUpload;
+  }
+});
+
+test("Kategori baru dapat disimpan tanpa gambar", async () => {
+  const { POST } = load("../../src/app/api/admin/categories/route.ts");
+  prisma.category = { findUnique: () => null };
+  let auditAction: string | undefined;
+  prisma.$transaction = (run: (tx: object) => Promise<void>) => run({
+    category: {
+      create: ({ data }: { data: { name: string; imageUrl: string } }) => {
+        assert.deepEqual(data, { name: "Aksesori", imageUrl: "" });
+        return { id };
+      },
+    },
+    auditLog: {
+      create: ({ data }: { data: { action: string } }) => { auditAction = data.action; },
+    },
+  });
+  const body = new FormData();
+  body.set("name", " Aksesori ");
+  const request = new Request(origin + "/api/admin/categories", {
+    method: "POST", headers: { origin }, body,
+  });
+  const response = await withSession(admin, () => POST(request, staticContext));
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).success, true);
+  assert.equal(auditAction, "CATEGORY_CREATED");
+});
 
 test("Daftar klaim menolak pengguna anonim, pengguna biasa dan filter tidak valid", async () => {
   const req = new Request(origin + "/api/admin/claims?status=UNKNOWN");
@@ -229,6 +408,67 @@ test("Daftar notifikasi memakai ID akun dari sesi dan batas dari query", async (
   const result = await withSession(user, () => GET(req, staticContext));
   assert.equal(result.status, 200);
   assert.deepEqual((await result.json()).data, []);
+});
+
+test("Hitungan lonceng bisa mengambil jumlah terbaru dari sesi tanpa memuat daftar", async () => {
+  const { GET } = load("../../src/app/api/notifications/route.ts");
+  let unreadCount = 0;
+  prisma.notification = {
+    count: ({ where }: { where: unknown }) => {
+      assert.deepEqual(where, { userId: user.user.id, isRead: false });
+      return unreadCount;
+    },
+  };
+  const request = () => new Request(origin + "/api/notifications?view=unread-count&userId=lain");
+  const unauthenticated = await GET(request(), staticContext);
+  assert.equal(unauthenticated.status, 401);
+
+  const readBadge = async () => {
+    const response = await withSession(user, () => GET(request(), staticContext));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    return (await response.json()).data;
+  };
+  assert.deepEqual(await readBadge(), { unreadCount: 0 });
+  unreadCount = 2;
+  assert.deepEqual(await readBadge(), { unreadCount: 2 });
+});
+
+test("Badge admin mengambil hitungan terbaru sesuai status dan sesi admin", async () => {
+  const { GET } = load("../../src/app/api/admin/navigation/route.ts");
+  const adminSession = { ...admin, profile: { ...admin.profile, jabatan: "FRONT_OFFICE" } };
+  let pendingReports = 0;
+  let unread = 1;
+  prisma.notification = { count: ({ where }: { where: unknown }) => {
+    assert.deepEqual(where, { userId: admin.user.id, isRead: false });
+    return unread;
+  } };
+  const pending = (count: () => number) => ({ count: ({ where }: { where: unknown }) => {
+    assert.deepEqual(where, { status: "PENDING" });
+    return count();
+  } });
+  prisma.report = pending(() => pendingReports);
+  prisma.claim = pending(() => 2);
+  prisma.foundMatch = pending(() => 3);
+  const request = () => new Request(origin + "/api/admin/navigation?userId=lain");
+  assert.equal((await GET(request(), staticContext)).status, 401);
+  assert.equal((await withSession(user, () => GET(request(), staticContext))).status, 403);
+  const read = async () => {
+    const response = await withSession(adminSession, () => GET(request(), staticContext));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const { currentUser, ...counts } = (await response.json()).data;
+    assert.equal(currentUser.id, admin.user.id);
+    return counts;
+  };
+  assert.deepEqual(await read(), {
+    unreadCount: 1, pendingReportsCount: 0, pendingClaimsCount: 2, pendingFoundMatchCount: 3,
+  });
+  pendingReports = 1;
+  unread = 0;
+  assert.deepEqual(await read(), {
+    unreadCount: 0, pendingReportsCount: 1, pendingClaimsCount: 2, pendingFoundMatchCount: 3,
+  });
 });
 
 test("Admin dapat membuat kode pendaftaran dari rute POST statis", async () => {

@@ -10,9 +10,9 @@ import {
   LayoutDashboard, Package, Eye, PenLine, ChevronDown
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { markAllNotificationsAsRead, getRecentNotifications } from '@/features/notifications/client/notifications.api';
 import { getNotificationHref } from '@/features/notifications/notification-href';
-import { useRealtimeRefresh } from '@/hooks/use-realtime-refresh';
+import { useNotificationBadge } from '@/features/notifications/client/use-notification-badge';
+import { useNotificationMenu } from '@/features/notifications/client/use-notification-menu';
 
 const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', href: '/dashboard' },
@@ -36,28 +36,29 @@ interface UserNavClientProps {
   totalActionableBadge?: number;
 }
 
-export default function UserNavClient({ currentUser, unreadCount = 0, totalActionableBadge = 0 }: UserNavClientProps) {
+export default function UserNavClient({ currentUser, unreadCount: initialUnreadCount = 0, totalActionableBadge = 0 }: UserNavClientProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [showNotif, setShowNotif] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const { open: showNotif, close: closeNotif, items: notifItems, error: notifError, loading: notifLoading,
+    toggle: toggleNotif, openedAt, refresh: refreshNotif } = useNotificationMenu(currentUser.id);
 
   const supabase = createClient();
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setShowNotif(false);
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) closeNotif();
       if (userRef.current && !userRef.current.contains(e.target as Node)) setShowUserMenu(false);
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) setOpenDropdown(null);
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, []);
+  }, [closeNotif]);
 
   const [lastPath, setLastPath] = useState(pathname);
   if (lastPath !== pathname) {
@@ -66,11 +67,9 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
     setOpenDropdown(null);
   }
 
-  // Langganan pembaruan waktu nyata
-  useRealtimeRefresh({
-    tables: [{ table: "notifications", event: "INSERT", filter: `user_id=eq.${currentUser.id}` }],
-    onEvent: () => router.refresh(),
-    debounceMs: 2000,
+  const unreadCount = useNotificationBadge(currentUser.id, initialUnreadCount, () => {
+    refreshNotif();
+    router.refresh();
   });
 
   const isActive = (href: string) => {
@@ -89,32 +88,8 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
     window.location.replace("/login");
   };
 
-  const [notifItems, setNotifItems] = useState<{ id: string; type: string; message: string; data: Record<string, string> | null; isRead: boolean; createdAt: string }[]>([]);
-  const [notifError, setNotifError] = useState(false);
-  const [loadedAt, setLoadedAt] = useState(0);
-  const [notifLoading, setNotifLoading] = useState(false);
-
-  const handleNotifClick = async () => {
-    const next = !showNotif;
-    setShowNotif(next);
-    if (next) {
-      setNotifLoading(true);
-      setNotifError(false);
-      try {
-        const items = await getRecentNotifications(8);
-        setLoadedAt(Date.now());
-        setNotifItems(items);
-        if (unreadCount > 0 && (await markAllNotificationsAsRead()).success) router.refresh();
-      } catch {
-        setNotifError(true);
-      } finally {
-        setNotifLoading(false);
-      }
-    }
-  };
-
   const timeAgo = (iso: string) => {
-    const diff = loadedAt - new Date(iso).getTime();
+    const diff = openedAt - new Date(iso).getTime();
     const mins = Math.floor(diff / 60000);
     if (mins < 1) return 'Baru saja';
     if (mins < 60) return `${mins} menit lalu`;
@@ -244,7 +219,9 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
           <div className="flex items-center gap-2">
             <div className="relative" ref={notifRef}>
               <button
-                onClick={handleNotifClick}
+                onClick={() => void toggleNotif(unreadCount)}
+                aria-label="Notifikasi"
+                aria-expanded={showNotif}
                 className="relative p-2 rounded-lg hover:bg-white/60 cursor-pointer transition-colors"
                 title="Notifikasi"
               >
@@ -261,7 +238,7 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
               {showNotif && (
                 <div
                   className="lg:hidden fixed inset-0 bg-black/20 z-[79]"
-                  onClick={() => setShowNotif(false)}
+                  onClick={closeNotif}
                 />
               )}
               {showNotif && (
@@ -271,7 +248,7 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
                 >
                   <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
                     <span style={{ fontSize: '14px', fontWeight: 600, color: '#1E293B' }}>Notifikasi</span>
-                    <Link href="/dashboard/notifications" className="text-xs text-orange-600 font-medium hover:underline" onClick={() => setShowNotif(false)}>Lihat semua</Link>
+                    <Link href="/dashboard/notifications" className="text-xs text-orange-600 font-medium hover:underline" onClick={closeNotif}>Lihat semua</Link>
                   </div>
                   {notifError ? <p role="alert" className="p-4">Gagal memuat notifikasi.</p> : notifLoading ? (
                     <div className="p-6 text-center">
@@ -293,7 +270,7 @@ export default function UserNavClient({ currentUser, unreadCount = 0, totalActio
                           <Link
                             key={n.id}
                             href={href}
-                            onClick={() => setShowNotif(false)}
+                            onClick={closeNotif}
                             className={`block px-4 py-3 border-b border-slate-50 last:border-b-0 hover:bg-orange-50/50 transition-colors ${!n.isRead ? 'bg-orange-50/40' : ''}`}
                           >
                             {content}

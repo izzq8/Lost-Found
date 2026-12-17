@@ -1,5 +1,7 @@
 import { request, submit } from "@/lib/http/client";
 
+export const unreadNotificationsUrl = "/api/notifications?view=unread-count";
+
 export function markNotificationAsRead(id: string) {
   return submit(`/api/notifications/${id}/read`, "PATCH");
 }

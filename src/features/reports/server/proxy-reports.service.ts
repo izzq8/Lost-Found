@@ -3,7 +3,9 @@ import { requireAdmin } from "@/server/auth/guard";
 import { prisma } from "@/server/database/client";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { nanoid } from "nanoid";
-import { reportSchema } from "@/features/reports/schemas/report.schema";
+import { MAX_IMAGES, MAX_IMAGE_SIZE_BYTES, reportSchema } from "@/features/reports/schemas/report.schema";
+import { completeImageUploads, removeUploadedImages } from "@/server/storage/upload-batch";
+import { HttpError } from "@/server/http/errors";
 
 /**
  * Admin membuat laporan atas nama pengguna terdaftar.
@@ -61,10 +63,11 @@ export async function createProxyReport(
     // Unggah gambar.
     const imageFiles = formData.getAll("images") as File[];
     const validImages = imageFiles.filter((f) => f instanceof File && f.size > 0);
-    const uploadedImages: { url: string; fileName: string }[] = [];
+    if (validImages.length > MAX_IMAGES || validImages.some(file => file.size > MAX_IMAGE_SIZE_BYTES)) {
+      return { success: false, error: "Maksimal 3 foto dengan ukuran 5MB per foto." };
+    }
 
-    for (const file of validImages.slice(0, 3)) {
-      if (file.size > 5 * 1024 * 1024) continue;
+    const uploadedImages = await completeImageUploads("report-images", validImages.map(async file => {
       const buf = Buffer.from(await file.arrayBuffer());
       const ext = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
       const fileName = `${targetUserId}/${Date.now()}-${nanoid(6)}.${ext}`;
@@ -73,13 +76,13 @@ export async function createProxyReport(
         .from("report-images")
         .upload(fileName, buf, { contentType: file.type, upsert: false });
 
-      if (!error && data) {
-        const { data: { publicUrl } } = supabaseAdmin.storage
-          .from("report-images")
-          .getPublicUrl(data.path);
-        uploadedImages.push({ url: publicUrl, fileName });
+      if (error || !data) {
+        console.error("Unggahan foto laporan perwakilan gagal", error?.name);
+        return null;
       }
-    }
+      const { data: { publicUrl } } = supabaseAdmin.storage.from("report-images").getPublicUrl(data.path);
+      return { url: publicUrl, fileName };
+    }));
 
     // Buat laporan dalam satu transaksi.
     await prisma.$transaction(async (tx) => {
@@ -122,10 +125,14 @@ export async function createProxyReport(
           detail: `Admin '${adminProfile.name}' membuat laporan proxy untuk user '${targetUser.name}': "${validData.itemName}"`,
         },
       });
+    }).catch(async error => {
+      await removeUploadedImages("report-images", uploadedImages);
+      throw error;
     });
 
     return { success: true };
   } catch (err) {
+    if (err instanceof HttpError) throw err;
     console.error("createProxyReport error:", err);
     return { success: false, error: "Gagal membuat laporan. Silakan coba lagi." };
   }

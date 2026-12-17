@@ -12,6 +12,7 @@ const codes: Record<number, string> = {
   409: "CONFLICT",
   413: "PAYLOAD_TOO_LARGE",
   500: "INTERNAL_ERROR",
+  503: "SERVICE_UNAVAILABLE",
 };
 
 const headers = { "Cache-Control": "private, no-store" };

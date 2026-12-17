@@ -73,38 +73,38 @@ export async function createCategory(formData: FormData): Promise<{ success: boo
     const { user, profile } = await requireAdmin();
 
     const name = (formData.get("name") as string)?.trim();
-    const file = formData.get("image") as File | null;
+    const file = formData.get("image");
 
     if (!name) return { success: false, error: "Nama kategori wajib diisi." };
-    if (!file || file.size === 0) return { success: false, error: "Gambar kategori wajib diunggah." };
-
-    // Validasi tipe berkas.
-    if (!ALLOWED_CATEGORY_IMAGE_TYPES.includes(file.type)) {
-      return { success: false, error: "Format gambar harus JPEG, PNG, atau WebP." };
-    }
-
-    // Validasi ukuran berkas.
-    if (file.size > MAX_CATEGORY_IMAGE_SIZE) {
-      return { success: false, error: "Ukuran gambar maksimal 2MB." };
-    }
-
-    // Validasi byte penanda format berkas.
-    const isValid = await validateImageMagicBytes(file, file.type);
-    if (!isValid) {
-      return { success: false, error: "File gambar tidak valid atau rusak." };
-    }
 
     // Periksa apakah nama sudah digunakan.
     const existing = await prisma.category.findUnique({ where: { name } });
     if (existing) return { success: false, error: "Kategori dengan nama ini sudah ada." };
 
-    // Unggah gambar.
-    const uploadResult = await uploadCategoryImage(file);
-    if (!uploadResult) return { success: false, error: "Gagal mengunggah gambar." };
+    // URL kosong menggunakan ikon bawaan kategori.
+    let imageUrl = "";
+    if (file !== null) {
+      if (!(file instanceof File) || file.size === 0) {
+        return { success: false, error: "File gambar tidak valid atau rusak." };
+      }
+      if (!ALLOWED_CATEGORY_IMAGE_TYPES.includes(file.type)) {
+        return { success: false, error: "Format gambar harus JPEG, PNG, atau WebP." };
+      }
+      if (file.size > MAX_CATEGORY_IMAGE_SIZE) {
+        return { success: false, error: "Ukuran gambar maksimal 2MB." };
+      }
+      if (!(await validateImageMagicBytes(file, file.type))) {
+        return { success: false, error: "File gambar tidak valid atau rusak." };
+      }
+
+      const uploadResult = await uploadCategoryImage(file);
+      if (!uploadResult) return { success: false, error: "Gagal mengunggah gambar." };
+      imageUrl = uploadResult.url;
+    }
 
     await prisma.$transaction(async (tx) => {
       const cat = await tx.category.create({
-        data: { name, imageUrl: uploadResult.url },
+        data: { name, imageUrl },
       });
 
       await tx.auditLog.create({
@@ -165,11 +165,6 @@ export async function updateCategory(formData: FormData): Promise<{ success: boo
       const uploadResult = await uploadCategoryImage(file);
       if (!uploadResult) return { success: false, error: "Gagal mengunggah gambar baru." };
 
-      // Hapus gambar lama.
-      if (category.imageUrl) {
-        await deleteCategoryImage(category.imageUrl);
-      }
-
       imageUrl = uploadResult.url;
     }
 
@@ -188,7 +183,14 @@ export async function updateCategory(formData: FormData): Promise<{ success: boo
           detail: `Admin '${profile.name}' mengubah kategori menjadi '${name}'.`,
         },
       });
+    }).catch(async error => {
+      if (imageUrl !== category.imageUrl) await deleteCategoryImage(imageUrl);
+      throw error;
     });
+
+    if (category.imageUrl && imageUrl !== category.imageUrl) {
+      await deleteCategoryImage(category.imageUrl);
+    }
 
     return { success: true };
   } catch (err) {

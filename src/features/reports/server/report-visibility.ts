@@ -12,15 +12,10 @@ export const PUBLIC_ACTIVE_REPORT_STATUSES = [
   "AWAITING_PICKUP",
 ] as const satisfies readonly ReportStatus[];
 
-export const PUBLIC_DONE_REPORT_STATUSES = [
-  "CLAIMED",
-] as const satisfies readonly ReportStatus[];
-
 export function getPublicStatusesForGroup(
   group: string | undefined
 ): ReportStatus[] {
   if (group === "active") return [...PUBLIC_ACTIVE_REPORT_STATUSES];
-  if (group === "done") return [...PUBLIC_DONE_REPORT_STATUSES];
   return [...PUBLIC_REPORT_STATUSES];
 }
 

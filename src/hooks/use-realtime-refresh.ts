@@ -9,6 +9,7 @@ export function useRealtimeRefresh({
   onEvent,
   debounceMs = 1000,
   notificationUserId,
+  refreshOnSubscribe,
 }: RealtimeRefreshOptions) {
   const onEventRef = useRef(onEvent);
   useEffect(() => { onEventRef.current = onEvent; }, [onEvent]);
@@ -20,5 +21,6 @@ export function useRealtimeRefresh({
     onEvent: () => onEventRef.current(),
     debounceMs,
     notificationUserId,
-  }), [subscriptionKey, debounceMs, notificationUserId]);
+    refreshOnSubscribe,
+  }), [subscriptionKey, debounceMs, notificationUserId, refreshOnSubscribe]);
 }

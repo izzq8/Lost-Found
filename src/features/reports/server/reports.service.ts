@@ -1,9 +1,12 @@
 import { HttpError } from "@/server/http/errors";
 import "server-only";
+import { completeImageUploads, removeUploadedImages } from "@/server/storage/upload-batch";
+import { mediaKey } from "@/server/storage/photos";
 import { requireAuth, requireAdmin } from "@/server/auth/guard";
 import { prisma } from "@/server/database/client";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { nanoid } from "nanoid";
+import { NOTIFICATION_TYPES } from "@/constants";
 import {
   reportSchema,
   editReportLimitedSchema,
@@ -151,19 +154,13 @@ export async function createReport(
   }
 
   // Unggah gambar ke Supabase Storage. Unggahan dapat berjalan paralel.
-  const uploadedImages: { url: string; fileName: string }[] = [];
-  if (imageBuffers.length > 0) {
-    const uploadResults = await Promise.all(
-      imageBuffers.map((img) => {
-        const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
-        const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
-        return uploadReportImage(img.buffer, fileName, img.type);
-      })
-    );
-    for (const result of uploadResults) {
-      if (result) uploadedImages.push(result);
-    }
-  }
+  const uploadedImages = await completeImageUploads("report-images",
+    imageBuffers.map((img) => {
+      const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
+      const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
+      return uploadReportImage(img.buffer, fileName, img.type);
+    })
+  );
 
   // 4. Periksa batas, buat laporan, dan catat log audit dalam satu transaksi Prisma
   try {
@@ -210,6 +207,22 @@ export async function createReport(
         },
       });
 
+      const admins = await tx.profile.findMany({
+        where: { role: "ADMIN", status: "ACTIVE", id: { not: userId } },
+        select: { id: true },
+      });
+      if (admins.length > 0) {
+        const kind = validData.type === "LOST" ? "hilang" : "ditemukan";
+        await tx.notification.createMany({
+          data: admins.map(({ id }) => ({
+            userId: id,
+            type: NOTIFICATION_TYPES.REPORT_SUBMITTED,
+            message: `Laporan barang ${kind} baru untuk "${validData.itemName}" menunggu verifikasi.`,
+            data: { reportId: newReport.id },
+          })),
+        });
+      }
+
       // Log audit
       await tx.auditLog.create({
         data: {
@@ -228,11 +241,7 @@ export async function createReport(
     return { success: true, reportId: report.id };
   } catch (err) {
     // Hapus gambar yang sudah diunggah jika transaksi gagal.
-    if (uploadedImages.length > 0) {
-      await supabaseAdmin.storage
-        .from("report-images")
-        .remove(uploadedImages.map((img) => img.fileName));
-    }
+    await removeUploadedImages("report-images", uploadedImages);
 
     if (err instanceof Error && err.message === "DAILY_LIMIT_EXCEEDED") {
       return {
@@ -307,6 +316,13 @@ export async function verifyReport(reportId: string, receivedPhotoUrl?: string):
   if (!report) throw new HttpError(404, "Laporan tidak ditemukan.");
   if (report.status !== "PENDING") throw new HttpError(409, "Hanya laporan PENDING yang dapat diverifikasi.");
 
+  const receivedPhoto = report.type === "FOUND" && receivedPhotoUrl
+    ? mediaKey(receivedPhotoUrl, new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin)
+    : null;
+  if (report.type === "FOUND" && !receivedPhoto) {
+    throw new HttpError(400, "Unggah foto penerimaan sebelum memverifikasi barang ditemukan.");
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.report.update({
       where: { id: reportId, status: "PENDING" },
@@ -314,12 +330,12 @@ export async function verifyReport(reportId: string, receivedPhotoUrl?: string):
     });
 
     // Untuk laporan FOUND, simpan foto bukti penerimaan dari admin sebagai ReportImage.
-    if (report.type === "FOUND" && receivedPhotoUrl) {
+    if (receivedPhoto && receivedPhotoUrl) {
       await tx.reportImage.create({
         data: {
           reportId,
           url: receivedPhotoUrl,
-          fileName: "admin-received-photo",
+          fileName: receivedPhoto.path,
         },
       });
     }
@@ -544,19 +560,13 @@ export async function editReport(
     }
 
     // Unggah gambar baru.
-    const uploadedImages: { url: string; fileName: string }[] = [];
-    if (imageBuffers.length > 0) {
-      const uploadResults = await Promise.all(
-        imageBuffers.map((img) => {
-          const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
-          const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
-          return uploadReportImage(img.buffer, fileName, img.type);
-        })
-      );
-      for (const result of uploadResults) {
-        if (result) uploadedImages.push(result);
-      }
-    }
+    const uploadedImages = await completeImageUploads("report-images",
+      imageBuffers.map((img) => {
+        const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
+        const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
+        return uploadReportImage(img.buffer, fileName, img.type);
+      })
+    );
 
     try {
       await prisma.$transaction(async (tx) => {
@@ -610,11 +620,7 @@ export async function editReport(
       return { success: true };
     } catch (err) {
       // Hapus gambar baru yang sudah diunggah jika proses gagal.
-      if (uploadedImages.length > 0) {
-        await supabaseAdmin.storage
-          .from("report-images")
-          .remove(uploadedImages.map((img) => img.fileName));
-      }
+      await removeUploadedImages("report-images", uploadedImages);
       throw err;
     }
   }

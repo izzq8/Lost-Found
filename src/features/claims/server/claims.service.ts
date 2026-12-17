@@ -1,5 +1,6 @@
 import { conflict, HttpError } from "@/server/http/errors";
 import "server-only";
+import { completeImageUploads, removeUploadedImages } from "@/server/storage/upload-batch";
 import { requireAuth } from "@/server/auth/guard";
 import { prisma } from "@/server/database/client";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -157,19 +158,13 @@ export async function submitClaim(
   }
 
   // Unggah gambar.
-  const uploadedImages: { url: string; fileName: string }[] = [];
-  if (imageBuffers.length > 0) {
-    const uploadResults = await Promise.all(
-      imageBuffers.map((img) => {
-        const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
-        const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
-        return uploadClaimImage(img.buffer, fileName, img.type);
-      })
-    );
-    for (const result of uploadResults) {
-      if (result) uploadedImages.push(result);
-    }
-  }
+  const uploadedImages = await completeImageUploads("claim-images",
+    imageBuffers.map((img) => {
+      const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
+      const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
+      return uploadClaimImage(img.buffer, fileName, img.type);
+    })
+  );
 
   try {
     const claim = await prisma.$transaction(async (tx) => {
@@ -243,11 +238,7 @@ export async function submitClaim(
     return { success: true, claimId: claim.id };
   } catch (err) {
     // Hapus gambar yang sudah diunggah jika proses gagal.
-    if (uploadedImages.length > 0) {
-      await supabaseAdmin.storage
-        .from("claim-images")
-        .remove(uploadedImages.map((img) => img.fileName));
-    }
+    await removeUploadedImages("claim-images", uploadedImages);
 
     throw err;
   }

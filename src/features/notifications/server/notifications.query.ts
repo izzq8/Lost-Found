@@ -1,6 +1,10 @@
 import "server-only";
 import { prisma } from "@/server/database/client";
 
+export function countUnreadNotifications(userId: string) {
+  return prisma.notification.count({ where: { userId, isRead: false } });
+}
+
 export async function getNotifications(userId: string, limit = 100) {
   const notifications = await prisma.notification.findMany({
     where: { userId },

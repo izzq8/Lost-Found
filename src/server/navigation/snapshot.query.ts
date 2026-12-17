@@ -1,6 +1,7 @@
 import "server-only";
 import type { Profile } from "@prisma/client";
 import { prisma } from "@/server/database/client";
+import { countUnreadNotifications } from "@/features/notifications/server/notifications.query";
 
 type NavigationProfile = Pick<Profile, "id" | "name" | "jabatan">;
 
@@ -24,6 +25,8 @@ export interface AdminNavigationSnapshot extends NavigationUserSnapshot {
   pendingFoundMatchCount: number;
 }
 
+export type AdminNavigationCounts = Omit<AdminNavigationSnapshot, "currentUser">;
+
 function serializeNavigationUser(profile: NavigationProfile) {
   return {
     id: profile.id,
@@ -43,9 +46,7 @@ export async function getUserNavigationSnapshot(
     pendingFoundReportsCount,
     approvedFoundMatchCount,
   ] = await Promise.all([
-    prisma.notification.count({
-      where: { userId: profile.id, isRead: false },
-    }),
+    countUnreadNotifications(profile.id),
     prisma.report.count({
       where: {
         reporterId: profile.id,
@@ -91,9 +92,7 @@ export async function getAdminNavigationSnapshot(
 ): Promise<AdminNavigationSnapshot> {
   const [unreadCount, pendingReportsCount, pendingClaimsCount, pendingFoundMatchCount] =
     await Promise.all([
-      prisma.notification.count({
-        where: { userId: profile.id, isRead: false },
-      }),
+      countUnreadNotifications(profile.id),
       prisma.report.count({ where: { status: "PENDING" } }),
       prisma.claim.count({ where: { status: "PENDING" } }),
       prisma.foundMatch.count({ where: { status: "PENDING" } }),
