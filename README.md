@@ -23,6 +23,8 @@ Lihat [panduan arsitektur](docs/architecture/README.md), [daftar endpoint](docs/
 3. Gunakan database pengembangan yang sudah sesuai dengan `prisma/schema.prisma`. Untuk proyek Supabase baru yang kosong, siapkan skema dengan `npm run db:push` dan bucket dengan `npx tsx scripts/setup-storage.ts`. Perintah ini mengubah proyek tujuan. Restrukturisasi folder tidak memerlukan migrasi database.
 4. Jalankan `npm run dev` dan buka [localhost:3000](http://localhost:3000).
 
+Selama pengujian lokal memakai LostAndFound produksi, isi `.env` dengan konfigurasi proyek tersebut. Hapus nilai Supabase lama dari `.env.local` atau perbarui nilainya karena Next.js membaca file itu lebih dulu. Mulai ulang server dev setelah mengubah env. Perubahan melalui aplikasi lokal akan tersimpan di database produksi. Seed demo dan skrip reset hanya untuk Supabase pengembangan.
+
 ## Deploy ke Vercel
 
 Tambahkan `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `NEXT_PUBLIC_APP_URL` dan `CRON_SECRET` ke lingkungan **Production** di Vercel. Gunakan URL serta kunci dari proyek Supabase yang sama, lalu lakukan deploy ulang. Set `NEXT_PUBLIC_APP_URL` ke domain aplikasi dan izinkan `/auth/reset-password/callback` pada daftar Redirect URLs Supabase.

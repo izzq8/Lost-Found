@@ -3,6 +3,9 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { createClient } from "@supabase/supabase-js";
 import "dotenv/config";
+import { assertDemoTarget } from "./assert-demo-target";
+
+assertDemoTarget();
 
 const pool = new Pool({ connectionString: process.env.DIRECT_URL });
 const adapter = new PrismaPg(pool);

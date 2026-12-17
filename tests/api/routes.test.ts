@@ -37,14 +37,15 @@ const session = (role: string, userId = "viewer") => ({
 });
 const admin = session("ADMIN");
 const user = session("USER");
-const context = { params: Promise.resolve({ id }) };
+const staticContext = { params: undefined };
+const dynamicContext = { params: Promise.resolve({ id }) };
 const post = (source = origin) => new Request(origin, { method: "POST", headers: { origin: source } });
 
 test("Daftar klaim menolak pengguna anonim, pengguna biasa dan filter tidak valid", async () => {
   const req = new Request(origin + "/api/admin/claims?status=UNKNOWN");
-  assert.equal((await listClaims(req, context)).status, 401);
-  assert.equal((await withSession(user, () => listClaims(req, context))).status, 403);
-  const invalid = await withSession(admin, () => listClaims(req, context));
+  assert.equal((await listClaims(req, staticContext)).status, 401);
+  assert.equal((await withSession(user, () => listClaims(req, staticContext))).status, 403);
+  const invalid = await withSession(admin, () => listClaims(req, staticContext));
   assert.equal(invalid.status, 400);
   assert.ok((await invalid.json()).error.fields.status);
 });
@@ -59,7 +60,7 @@ test("Filter, hitungan dan paginasi klaim mengikuti kontrak SSR", async () => {
     },
   };
   const req = new Request(origin + "/api/admin/claims?status=PENDING&category=Buku&q=tes&page=2");
-  const response = await withSession(admin, () => listClaims(req, context));
+  const response = await withSession(admin, () => listClaims(req, staticContext));
   assert.equal(response.status, 200);
   assert.match(response.headers.get("cache-control"), /no-store/);
   const { data } = await response.json();
@@ -69,7 +70,7 @@ test("Filter, hitungan dan paginasi klaim mengikuti kontrak SSR", async () => {
 });
 
 test("Persetujuan menolak asal lain, ID tidak valid dan perubahan bersamaan", async () => {
-  const call = (request: Request, params = context) => withSession(admin, () => approve(request, params));
+  const call = (request: Request, params = dynamicContext) => withSession(admin, () => approve(request, params));
   assert.equal((await call(post("https://lain.invalid"))).status, 403);
   assert.equal((await call(post(), { params: Promise.resolve({ id: "abc" }) })).status, 400);
   prisma.claim = { findUnique: () => null };
@@ -99,7 +100,7 @@ test("Persetujuan hanya mengubah PENDING dan mencatat audit serta notifikasi dal
       auditLog: { create: () => events.push("audit") },
     });
   };
-  assert.equal((await withSession(admin, () => approve(post(), context))).status, 200);
+  assert.equal((await withSession(admin, () => approve(post(), dynamicContext))).status, 200);
   assert.deepEqual(events, ["klaim", "lainnya", "notifikasi", "audit"]);
 });
 
@@ -118,13 +119,13 @@ test("Detail menyaring kontak, bukti penemu dan foto sebelum dikirim", async () 
       images: [{ url: origin + "/storage/v1/object/public/report-images/u/a.jpg" }],
     }) };
     prisma.claim = { findFirst: () => status ? { status, id } : null, findUnique: () => null };
-    const response = await withSession(viewer, () => reportDetail(new Request(origin), context));
+    const response = await withSession(viewer, () => reportDetail(new Request(origin), dynamicContext));
     const { data } = await response.json();
     assert.deepEqual(data.images, visible ? [{ url: origin + "/signed/u/a.jpg" }] : []);
     assert.doesNotMatch(JSON.stringify(data), /rahasia|object\/public/);
   }
   prisma.report = { findUnique: () => ({ type: "LOST", status: "PENDING", reporterId: "owner" }) };
-  assert.equal((await withSession(user, () => reportDetail(new Request(origin), context))).status, 404);
+  assert.equal((await withSession(user, () => reportDetail(new Request(origin), dynamicContext))).status, 404);
 });
 
 test("Komentar klaim orang lain ditolak", async () => {
@@ -133,7 +134,7 @@ test("Komentar klaim orang lain ditolak", async () => {
   body.set("claimId", id);
   body.set("content", "Tes");
   const req = new Request(origin, { method: "POST", headers: { origin }, body });
-  assert.equal((await withSession(user, () => comment(req, context))).status, 404);
+  assert.equal((await withSession(user, () => comment(req, staticContext))).status, 404);
 });
 
 test("Unggahan menolak isi palsu, ukuran berlebih dan referensi akun lain", async () => {
@@ -157,7 +158,7 @@ test("Daftar umum hanya menampilkan foto asli untuk LOST", async () => {
       }],
     };
     const req = new Request(origin + "/api/reports?type=" + type);
-    const res = await withSession(user, () => GET(req, context));
+    const res = await withSession(user, () => GET(req, staticContext));
     assert.equal(res.status, 200);
     const { data } = await res.json();
     assert.equal(data.items[0].reportImageUrl, type === "LOST" ? origin + "/signed/u/b.jpg" : undefined);
@@ -174,7 +175,7 @@ test("Notifikasi hanya diperbarui untuk akun di sesi", async () => {
       },
     };
     const req = new Request(origin, { method: "PATCH", headers: { origin } });
-    const response = await withSession(user, () => PATCH(req, context));
+    const response = await withSession(user, () => PATCH(req, dynamicContext));
     assert.equal(response.status, count === 0 ? 404 : 200);
   }
 });
@@ -190,11 +191,68 @@ test("Ekspor admin memakai URL foto sementara", async () => {
       }],
     }],
   };
-  const req = new Request(origin + "/api/admin/export");
-  assert.equal((await withSession(user, () => GET(req, context))).status, 403);
-  const result = await withSession(admin, () => GET(req, context));
+  const req = new Request(origin + "/api/admin/export?dateFrom=2026-12-10&dateTo=2026-12-17&type=all&status=all");
+  assert.equal((await withSession(user, () => GET(req, staticContext))).status, 403);
+  const result = await withSession(admin, () => GET(req, staticContext));
+  assert.equal(result.status, 200);
   const { data } = await result.json();
   assert.equal(data[0].handoverPhotoUrl, origin + "/signed/handover/u/b.jpg");
+});
+
+test("Audit log admin memproses filter aksi pada rute statis", async () => {
+  const { GET } = load("../../src/app/api/admin/audit-logs/route.ts");
+  prisma.auditLog = {
+    count: () => 0,
+    findMany: ({ where }: { where: unknown }) => {
+      assert.deepEqual(where, { action: { in: ["CATEGORY_DELETED"] } });
+      return [];
+    },
+    groupBy: () => [],
+  };
+  const req = new Request(origin + "/api/admin/audit-logs?action=CATEGORY_DELETED");
+  const result = await withSession(admin, () => GET(req, staticContext));
+  assert.equal(result.status, 200);
+  const { data } = await result.json();
+  assert.deepEqual(data.filters.actions, ["CATEGORY_DELETED"]);
+});
+
+test("Daftar notifikasi memakai ID akun dari sesi dan batas dari query", async () => {
+  const { GET } = load("../../src/app/api/notifications/route.ts");
+  prisma.notification = {
+    findMany: ({ where, take }: { where: unknown; take: number }) => {
+      assert.deepEqual(where, { userId: user.user.id });
+      assert.equal(take, 8);
+      return [];
+    },
+  };
+  const req = new Request(origin + "/api/notifications?limit=8");
+  const result = await withSession(user, () => GET(req, staticContext));
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).data, []);
+});
+
+test("Admin dapat membuat kode pendaftaran dari rute POST statis", async () => {
+  const { POST } = load("../../src/app/api/admin/enrollment/route.ts");
+  const events: string[] = [];
+  prisma.$transaction = (run: (tx: object) => Promise<void>) => run({
+    enrollmentCode: {
+      updateMany: () => events.push("nonaktifkan kode lama"),
+      create: ({ data }: { data: { createdBy: string; type: string } }) => {
+        assert.equal(data.createdBy, admin.user.id);
+        assert.equal(data.type, "SISWA");
+        events.push("buat kode");
+      },
+    },
+    auditLog: { create: () => events.push("audit") },
+  });
+  const req = new Request(origin + "/api/admin/enrollment", {
+    method: "POST", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ type: "SISWA" }),
+  });
+  const result = await withSession(admin, () => POST(req, staticContext));
+  assert.equal(result.status, 201);
+  assert.match((await result.json()).data.code, /^FWD-SISWA-[A-Z2-9]{4}$/);
+  assert.deepEqual(events, ["nonaktifkan kode lama", "buat kode", "audit"]);
 });
 
 test("Tugas kedaluwarsa mengirim pengingat satu kali dan mencatat laporan yang berubah", async () => {

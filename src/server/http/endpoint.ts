@@ -28,7 +28,8 @@ export function endpoint(access: "admin" | "user", handler: Handler, status = 20
           throw new HttpError(403, "Asal permintaan tidak diizinkan.");
         }
       }
-      const params = await context.params;
+      // Meskipun tipe Next.js mewajibkan params, nilainya kosong saat rute statis dijalankan.
+      const params = (await context.params) ?? {};
       if ("id" in params) z.uuid().parse(params.id);
       const data = await withSession(session, () => handler(request, params));
       return Response.json({ success: true, data }, { status, headers });

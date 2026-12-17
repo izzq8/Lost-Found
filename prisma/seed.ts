@@ -6,6 +6,9 @@ import { Pool } from "pg";
 import { createClient } from "@supabase/supabase-js";
 import { nanoid } from "nanoid";
 import "dotenv/config";
+import { assertDemoTarget } from "./assert-demo-target";
+
+assertDemoTarget();
 
 // Gunakan koneksi langsung DIRECT_URL untuk pengisian data awal.
 const pool = new Pool({ connectionString: process.env.DIRECT_URL });

@@ -15,7 +15,7 @@
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
-    "db:seed:initial": "node --env-file=.env.local --import tsx prisma/seed-initial.ts",
+    "db:seed:initial": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx prisma/seed-initial.ts",
     "db:studio": "prisma studio"
   },
   "prisma": {

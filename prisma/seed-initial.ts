@@ -31,7 +31,7 @@ async function main() {
   const parsed = schema.safeParse(process.env);
   if (!parsed.success) {
     const fields = parsed.error.issues.map(issue => issue.path.join(".")).join(", ");
-    console.error(`Isi atau periksa variabel .env.local untuk LostAndFound (${fields}).`);
+    console.error(`Isi atau periksa variabel .env atau .env.local untuk LostAndFound (${fields}).`);
     process.exitCode = 1;
     return;
   }
