@@ -18,6 +18,7 @@ export function getNotificationHref(
   if (role === "ADMIN") {
     switch (type) {
       // Peristiwa laporan membuka detail laporan admin.
+      case "REPORT_SUBMITTED":
       case "REPORT_RESOLVED":
         return reportId ? `/admin/reports/${reportId}` : "/admin/reports";
 
@@ -27,6 +28,7 @@ export function getNotificationHref(
 
       // Peristiwa Found Match membuka detail Found Match admin.
       case "FOUND_MATCH_SUBMITTED":
+      case "FOUND_MATCH_COMPLETED":
         return foundMatchId ? `/admin/found-matches/${foundMatchId}` : "/admin/found-matches";
 
       // Peristiwa komentar

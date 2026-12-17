@@ -97,6 +97,39 @@ test("Laporan gagal disimpan jika sebagian foto gagal terunggah", async () => {
   }
 });
 
+test("Laporan baru mengirim notifikasi ke admin aktif di transaksi yang sama", async () => {
+  const { POST } = load("../../src/app/api/reports/route.ts");
+  const messages: object[] = [];
+  prisma.$transaction = (run: (tx: object) => Promise<unknown>) => run({
+    report: { count: () => 0, create: () => ({ id }) },
+    auditLog: { create: () => {} },
+    profile: {
+      findMany: ({ where }: { where: unknown }) => {
+        assert.deepEqual(where, { role: "ADMIN", status: "ACTIVE", id: { not: user.user.id } });
+        return [{ id: "admin-1" }, { id: "admin-2" }];
+      },
+    },
+    notification: { createMany: ({ data }: { data: object[] }) => messages.push(...data) },
+  });
+  const body = new FormData();
+  body.set("type", "LOST");
+  body.set("itemName", "Buku");
+  body.set("categoryId", id);
+  body.set("location", "Kelas");
+  body.set("date", "2026-01-01");
+  const request = new Request(origin + "/api/reports", {
+    method: "POST", headers: { origin }, body,
+  });
+  const response = await withSession(user, () => POST(request, staticContext));
+  assert.equal(response.status, 201);
+  assert.deepEqual(messages, ["admin-1", "admin-2"].map(userId => ({
+    userId,
+    type: "REPORT_SUBMITTED",
+    message: 'Laporan barang hilang baru untuk "Buku" menunggu verifikasi.',
+    data: { reportId: id },
+  })));
+});
+
 test("Verifikasi barang ditemukan memerlukan foto penerimaan", async () => {
   const { POST } = load("../../src/app/api/admin/reports/[id]/verify/route.ts");
   prisma.report = { findUnique: () => ({ id, type: "FOUND", status: "PENDING" }) };
@@ -399,6 +432,43 @@ test("Hitungan lonceng bisa mengambil jumlah terbaru dari sesi tanpa memuat daft
   assert.deepEqual(await readBadge(), { unreadCount: 0 });
   unreadCount = 2;
   assert.deepEqual(await readBadge(), { unreadCount: 2 });
+});
+
+test("Badge admin mengambil hitungan terbaru sesuai status dan sesi admin", async () => {
+  const { GET } = load("../../src/app/api/admin/navigation/route.ts");
+  const adminSession = { ...admin, profile: { ...admin.profile, jabatan: "FRONT_OFFICE" } };
+  let pendingReports = 0;
+  let unread = 1;
+  prisma.notification = { count: ({ where }: { where: unknown }) => {
+    assert.deepEqual(where, { userId: admin.user.id, isRead: false });
+    return unread;
+  } };
+  const pending = (count: () => number) => ({ count: ({ where }: { where: unknown }) => {
+    assert.deepEqual(where, { status: "PENDING" });
+    return count();
+  } });
+  prisma.report = pending(() => pendingReports);
+  prisma.claim = pending(() => 2);
+  prisma.foundMatch = pending(() => 3);
+  const request = () => new Request(origin + "/api/admin/navigation?userId=lain");
+  assert.equal((await GET(request(), staticContext)).status, 401);
+  assert.equal((await withSession(user, () => GET(request(), staticContext))).status, 403);
+  const read = async () => {
+    const response = await withSession(adminSession, () => GET(request(), staticContext));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const { currentUser, ...counts } = (await response.json()).data;
+    assert.equal(currentUser.id, admin.user.id);
+    return counts;
+  };
+  assert.deepEqual(await read(), {
+    unreadCount: 1, pendingReportsCount: 0, pendingClaimsCount: 2, pendingFoundMatchCount: 3,
+  });
+  pendingReports = 1;
+  unread = 0;
+  assert.deepEqual(await read(), {
+    unreadCount: 0, pendingReportsCount: 1, pendingClaimsCount: 2, pendingFoundMatchCount: 3,
+  });
 });
 
 test("Admin dapat membuat kode pendaftaran dari rute POST statis", async () => {

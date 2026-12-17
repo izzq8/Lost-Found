@@ -6,6 +6,7 @@ import { requireAuth, requireAdmin } from "@/server/auth/guard";
 import { prisma } from "@/server/database/client";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { nanoid } from "nanoid";
+import { NOTIFICATION_TYPES } from "@/constants";
 import {
   reportSchema,
   editReportLimitedSchema,
@@ -205,6 +206,22 @@ export async function createReport(
               : undefined,
         },
       });
+
+      const admins = await tx.profile.findMany({
+        where: { role: "ADMIN", status: "ACTIVE", id: { not: userId } },
+        select: { id: true },
+      });
+      if (admins.length > 0) {
+        const kind = validData.type === "LOST" ? "hilang" : "ditemukan";
+        await tx.notification.createMany({
+          data: admins.map(({ id }) => ({
+            userId: id,
+            type: NOTIFICATION_TYPES.REPORT_SUBMITTED,
+            message: `Laporan barang ${kind} baru untuk "${validData.itemName}" menunggu verifikasi.`,
+            data: { reportId: newReport.id },
+          })),
+        });
+      }
 
       // Log audit
       await tx.auditLog.create({

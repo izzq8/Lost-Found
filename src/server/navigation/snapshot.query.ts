@@ -25,6 +25,8 @@ export interface AdminNavigationSnapshot extends NavigationUserSnapshot {
   pendingFoundMatchCount: number;
 }
 
+export type AdminNavigationCounts = Omit<AdminNavigationSnapshot, "currentUser">;
+
 function serializeNavigationUser(profile: NavigationProfile) {
   return {
     id: profile.id,

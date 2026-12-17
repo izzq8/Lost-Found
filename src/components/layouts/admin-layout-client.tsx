@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
   LayoutDashboard, FileText, ClipboardList, Users, Tag, KeyRound,
@@ -11,9 +11,9 @@ import {
   ChevronRight, Bell, LogOut, User, ChevronDown, SearchCheck
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { markAllNotificationsAsRead, getRecentNotifications } from "@/features/notifications/client/notifications.api";
 import { getNotificationHref } from "@/features/notifications/notification-href";
-import { useNotificationBadge } from "@/features/notifications/client/use-notification-badge";
+import { useAdminNotificationBadges } from "@/features/notifications/client/use-notification-badge";
+import { useNotificationMenu } from "@/features/notifications/client/use-notification-menu";
 
 type AdminMenuItem = {
   icon: LucideIcon;
@@ -127,6 +127,7 @@ function SidebarContent({
                   key={item.href}
                   href={item.href}
                   title={collapsed && !isMobile ? item.label : undefined}
+                  aria-label={item.badge > 0 ? `${item.label}, ${item.badge} menunggu` : item.label}
                   onClick={onNavigate}
                   className={`flex items-center gap-3 px-3 py-2.5 rounded-xl mb-0.5 transition-all group relative ${
                     active
@@ -139,6 +140,11 @@ function SidebarContent({
                     <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 bg-orange-500 rounded-r-full" />
                   )}
                   <Icon size={18} className={`shrink-0 ${active ? "text-orange-500" : "text-slate-400 group-hover:text-slate-600"}`} />
+                  {collapsed && !isMobile && item.badge > 0 && (
+                    <span aria-hidden="true" className="absolute right-1 top-0 rounded-full bg-orange-500 px-1 text-[10px] font-bold text-white">
+                      {item.badge}
+                    </span>
+                  )}
                   {(!collapsed || isMobile) && (
                     <span className="flex-1 flex items-center justify-between">
                       <span>{item.label}</span>
@@ -169,32 +175,34 @@ function SidebarContent({
 }
 
 export default function AdminLayoutClient({ children, currentUser, unreadCount: initialUnreadCount, pendingReportsCount, pendingClaimsCount, pendingFoundMatchCount }: AdminLayoutClientProps) {
-  const menuGroups = getMenuGroups({ reports: pendingReportsCount, claims: pendingClaimsCount, foundMatch: pendingFoundMatchCount });
   const pathname = usePathname();
-  const router = useRouter();
   const supabase = createClient();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [showNotif, setShowNotif] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
-  const [notifItems, setNotifItems] = useState<{ id: string; type: string; message: string; data: Record<string, string> | null; isRead: boolean; createdAt: string }[]>([]);
-  const [notifError, setNotifError] = useState(false);
-  const [notifLoading, setNotifLoading] = useState(false);
-  const [nowMs] = useState(() => Date.now());
+  const { open: showNotif, close: closeNotif, items: notifItems, error: notifError, loading: notifLoading,
+    toggle: toggleNotif, openedAt, refresh: refreshNotif } = useNotificationMenu(currentUser.id);
+  const counts = useAdminNotificationBadges(currentUser.id, {
+    unreadCount: initialUnreadCount, pendingReportsCount, pendingClaimsCount, pendingFoundMatchCount,
+  }, refreshNotif);
+  const { unreadCount } = counts;
+  const menuGroups = getMenuGroups({
+    reports: counts.pendingReportsCount,
+    claims: counts.pendingClaimsCount,
+    foundMatch: counts.pendingFoundMatchCount,
+  });
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setShowNotif(false);
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) closeNotif();
       if (userRef.current && !userRef.current.contains(e.target as Node)) setShowUserMenu(false);
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
-  }, []);
-
-  const unreadCount = useNotificationBadge(currentUser.id, initialUnreadCount, () => router.refresh());
+  }, [closeNotif]);
 
   const isActive = (href: string) => {
     if (href === "/admin") return pathname === "/admin";
@@ -206,28 +214,8 @@ export default function AdminLayoutClient({ children, currentUser, unreadCount: 
     window.location.replace("/login");
   };
 
-  const handleNotifClick = async () => {
-    const next = !showNotif;
-    setShowNotif(next);
-    if (next) {
-      setNotifLoading(true);
-      setNotifError(false);
-      try {
-        const items = await getRecentNotifications(8);
-        setNotifItems(items);
-        if (unreadCount > 0 || items.some((item) => !item.isRead)) {
-          await markAllNotificationsAsRead();
-        }
-      } catch {
-        setNotifError(true);
-      } finally {
-        setNotifLoading(false);
-      }
-    }
-  };
-
   const timeAgo = (iso: string) => {
-    const diff = nowMs - new Date(iso).getTime();
+    const diff = openedAt - new Date(iso).getTime();
     const mins = Math.floor(diff / 60000);
     if (mins < 1) return 'Baru saja';
     if (mins < 60) return `${mins} menit lalu`;
@@ -302,7 +290,7 @@ export default function AdminLayoutClient({ children, currentUser, unreadCount: 
           <div className="flex items-center gap-2">
             {/* Notifikasi */}
             <div className="relative" ref={notifRef}>
-              <button onClick={handleNotifClick} className="relative p-2 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors">
+              <button onClick={() => void toggleNotif(unreadCount)} aria-label="Notifikasi" aria-expanded={showNotif} className="relative p-2 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors">
                 <Bell size={20} className="text-slate-600" />
                 {unreadCount > 0 && (
                   <span className="absolute -top-0.5 -right-0.5 w-[18px] h-[18px] bg-red-500 text-white rounded-full flex items-center justify-center text-[10px] font-bold">
@@ -313,7 +301,7 @@ export default function AdminLayoutClient({ children, currentUser, unreadCount: 
               {showNotif && (
                 <div
                   className="lg:hidden fixed inset-0 bg-black/20 z-[79]"
-                  onClick={() => setShowNotif(false)}
+                  onClick={closeNotif}
                 />
               )}
               {showNotif && (
@@ -339,7 +327,7 @@ export default function AdminLayoutClient({ children, currentUser, unreadCount: 
                           <Link
                             key={n.id}
                             href={href}
-                            onClick={() => setShowNotif(false)}
+                            onClick={closeNotif}
                             className={`block px-4 py-3 border-b border-slate-50 last:border-b-0 hover:bg-orange-50/50 transition-colors ${!n.isRead ? 'bg-orange-50/40' : ''}`}
                           >
                             {content}

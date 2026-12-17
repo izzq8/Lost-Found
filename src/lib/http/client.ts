@@ -5,7 +5,10 @@ import { request, RequestError } from "./request";
 export { request, RequestError };
 
 export function refreshData() {
-  return mutate(key => typeof key === "string" && key.startsWith("/api/"));
+  return mutate(key => {
+    const url = Array.isArray(key) ? key[0] : key;
+    return typeof url === "string" && url.startsWith("/api/");
+  });
 }
 
 export async function submit(

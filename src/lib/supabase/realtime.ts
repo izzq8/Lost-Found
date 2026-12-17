@@ -16,16 +16,19 @@ export interface RealtimeRefreshOptions {
   onEvent: () => void;
   debounceMs?: number;
   notificationUserId?: string;
+  refreshOnSubscribe?: boolean;
 }
 
 export function subscribeToChanges(
   supabase: ReturnType<typeof createClient>,
-  { tables, onEvent, debounceMs = 1000, notificationUserId }: RealtimeRefreshOptions,
+  { tables, onEvent, debounceMs = 1000, notificationUserId, refreshOnSubscribe = false }: RealtimeRefreshOptions,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
   const channelName = `rt-refresh-${++channelCounter}-${Date.now()}`;
 
   const debouncedCallback = () => {
+    if (disposed) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       onEvent();
@@ -56,9 +59,12 @@ export function subscribeToChanges(
     );
   }
 
-  channel.subscribe();
+  channel.subscribe((status) => {
+    if (refreshOnSubscribe && status === "SUBSCRIBED") debouncedCallback();
+  });
 
   return () => {
+    disposed = true;
     if (timer) clearTimeout(timer);
     supabase.removeChannel(channel);
   };
