@@ -27,6 +27,8 @@ Selama pengujian lokal memakai LostAndFound produksi, isi `.env` dengan konfigur
 
 ## Deploy ke Vercel
 
+Gunakan URI **Transaction pooler** pada port `6543` untuk `DATABASE_URL` di Vercel. Salin URI dari panel Connect Supabase. Untuk `DIRECT_URL`, gunakan koneksi Direct atau Session pooler pada port `5432` saat menjalankan migrasi dan seed.
+
 Tambahkan `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `NEXT_PUBLIC_APP_URL` dan `CRON_SECRET` ke lingkungan **Production** di Vercel. Gunakan URL serta kunci dari proyek Supabase yang sama, lalu lakukan deploy ulang. Set `NEXT_PUBLIC_APP_URL` ke domain aplikasi dan izinkan `/auth/reset-password/callback` pada daftar Redirect URLs Supabase.
 
 Jalankan migrasi yang belum diterapkan dan siapkan bucket pada proyek yang benar sebelum menggunakan unggahan. `DIRECT_URL` dipakai untuk perintah Prisma seperti migrasi dan seed. Variabel seed hanya diperlukan saat menyiapkan akun. Simpan file env berisi kredensial di luar Git. Untuk pengembangan, gunakan konfigurasi Supabase development agar data production terpisah.
