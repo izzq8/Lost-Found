@@ -5,12 +5,12 @@ export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
-    // Prisma 7: seed command dikonfigurasi di sini
+    // Atur perintah pengisian data awal untuk Prisma 7.
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    // Selalu gunakan DIRECT_URL (port 5432) untuk CLI operations
-    // Runtime queries menggunakan DATABASE_URL (port 6543) via PrismaPg adapter
+    // Gunakan DIRECT_URL (port 5432) untuk operasi CLI.
+    // Kueri aplikasi menggunakan DATABASE_URL (port 6543) melalui adapter PrismaPg.
     url: process.env["DIRECT_URL"],
   },
 });

@@ -9,7 +9,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// ===== ENUMS =====
+// Enumerasi
 
 enum Role {
   USER
@@ -74,9 +74,9 @@ enum FoundMatchStatus {
   REJECTED
 }
 
-// ===== MODELS =====
+// Model
 
-// Profile (extends Supabase auth.users)
+// Profile memperluas data dari auth.users milik Supabase.
 // id HARUS sama dengan auth.users.id dari Supabase
 model Profile {
   id        String        @id @db.Uuid
@@ -105,7 +105,7 @@ model Profile {
   @@map("profiles")
 }
 
-// Enrollment Code
+// Kode pendaftaran
 model EnrollmentCode {
   id            String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   code          String               @unique
@@ -232,7 +232,7 @@ model ClaimImage {
   @@map("claim_images")
 }
 
-// Komentar (bisa di laporan ATAU klaim, private)
+// Komentar pada laporan atau klaim
 model Comment {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   content   String
@@ -250,7 +250,7 @@ model Comment {
   @@map("comments")
 }
 
-// Notifikasi In-App
+// Notifikasi dalam aplikasi
 model Notification {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId    String   @map("user_id") @db.Uuid
@@ -286,7 +286,7 @@ model Announcement {
   @@map("announcements")
 }
 
-// Audit Trail
+// Jejak audit
 model AuditLog {
   id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   action     String
@@ -304,7 +304,7 @@ model AuditLog {
   @@map("audit_logs")
 }
 
-// Found Match (penemu melaporkan penemuan barang hilang user lain)
+// Found Match mencatat penemuan barang yang dilaporkan hilang oleh pengguna lain.
 model FoundMatch {
   id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   reportId        String           @map("report_id") @db.Uuid
@@ -314,7 +314,7 @@ model FoundMatch {
   rejectionReason String?          @map("rejection_reason")
   adminNote       String?          @map("admin_note") @db.Text
 
-  // Timestamps
+  // Waktu pencatatan
   approvedAt     DateTime? @map("approved_at")
   itemReceivedAt DateTime? @map("item_received_at")
   completedAt    DateTime? @map("completed_at")
@@ -323,7 +323,7 @@ model FoundMatch {
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
-  // Relations
+  // Relasi
   report Report  @relation(fields: [reportId], references: [id])
   finder Profile @relation("FoundMatches", fields: [finderId], references: [id])
   images FoundMatchImage[]

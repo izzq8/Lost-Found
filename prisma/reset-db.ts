@@ -15,9 +15,12 @@ const supabaseAdmin = createClient(
 );
 
 async function main() {
+  const adminPassword = process.env.DEMO_SEED_ADMIN_PASSWORD;
+  if (!adminPassword) throw new Error("Isi DEMO_SEED_ADMIN_PASSWORD di env pengembangan.");
+
   console.log("🧹 1. Menghapus semua data dari Prisma...");
 
-  // Hapus dari child ke parent untuk menghindari foreign key constraint error
+  // Hapus data turunan sebelum data induk agar batasan foreign key tetap terpenuhi.
   await prisma.foundMatchImage.deleteMany();
   await prisma.foundMatch.deleteMany();
   await prisma.auditLog.deleteMany();
@@ -46,7 +49,7 @@ async function main() {
   const adminEmail = "admin@smkforwardnusantara.sch.id";
   const { data: adminAuth, error } = await supabaseAdmin.auth.admin.createUser({
     email: adminEmail,
-    password: "Admin@2026!",
+    password: adminPassword,
     email_confirm: true,
     user_metadata: {
       name: "Super Admin",
@@ -72,7 +75,6 @@ async function main() {
 
   console.log("✅ Admin berhasil dibuat!");
   console.log("Email: admin@smkforwardnusantara.sch.id");
-  console.log("Password: Admin@2026!");
 }
 
 main()

@@ -10,8 +10,8 @@
 ```
 Tech:    Next.js 16 · React 19 · TypeScript · Tailwind v4 · Prisma 7 · Supabase · Zod 4
 DB:      PostgreSQL (Supabase) — NEVER raw SQL, always Prisma
-Auth:    Supabase Auth + middleware + server action guards
-Storage: Supabase Storage (category-images, report-images, claim-images, announcement-images, found-match-images)
+Auth:    Supabase Auth + src/proxy.ts + pemeriksaan profil dan peran di server
+Storage: Supabase Storage (category-images, report-images, claim-images, announcement-images, found-match-images, upload-staging)
 Styling: Orange primary (#EA580C) · Rounded-2xl cards · Mobile-first
 Export:  jsPDF + jspdf-autotable (PDF), xlsx/SheetJS (Excel) — client-side generation
 Cron:    /api/cron/expire-reports — daily at 01:00 UTC (vercel.json)
@@ -25,15 +25,15 @@ Cron:    /api/cron/expire-reports — daily at 01:00 UTC (vercel.json)
 1. **Never use `dangerouslySetInnerHTML`** — XSS risk
 2. **Never use raw SQL** — always Prisma query builder
 3. **Never expose `SUPABASE_SERVICE_ROLE_KEY`** to client components
-4. **Never skip auth guards** in server actions — always `requireAuth()` or `requireAdmin()` first
+4. Periksa sesi pada halaman terlindungi dan endpoint. Periksa peran admin melalui profil database.
 5. **Never trust file extensions** — validate magic bytes for uploads
 6. **Never pass Date objects** to client components — serialize to ISO strings
 7. **Never import `prisma`** in client components (they run in the browser)
 8. **Never store passwords** in our database — Supabase Auth handles this
-9. **Never show report photos** to users who aren't the reporter or admin
+9. Foto LOST tersedia bagi pengguna yang berhak melihat laporan. Daftar umum FOUND menampilkan ikon kategori. Detail FOUND memberikan foto asli kepada pelapor, admin, dan pengklaim berstatus APPROVED atau COMPLETED. Saring di server sebelum membuat URL bertanda tangan.
 10. **Never skip `prisma.$transaction()`** when modifying multiple tables
 11. **Never hardcode back button destinations** — use `router.back()` for dynamic navigation
-12. **Never show PENDING reports** in user-facing listings — only VERIFIED/CLAIMED are public
+12. **Never show PENDING reports** in user-facing listings — only VERIFIED/AWAITING_PICKUP/CLAIMED are public
 13. **Never forget** the public comment disclaimer warning in comment sections
 
 ### ALWAYS Do
@@ -43,7 +43,7 @@ Cron:    /api/cron/expire-reports — daily at 01:00 UTC (vercel.json)
 4. **Always create** `Notification` entries when status changes affect users
 5. **Always use** `cursor-pointer` class on clickable elements
 6. **Always handle** loading states with `Loader2` spinner from lucide-react
-7. **Always return** `{ success: boolean; error?: string }` from server actions
+7. Gunakan kontrak respons dalam `src/types/api.ts` untuk API bisnis.
 8. **Always trim** string inputs before validation/storage
 9. **Always check** TypeScript with `npx tsc --noEmit` after changes
 10. **Always use** the established component pattern: Server page → Client component
@@ -60,16 +60,17 @@ Cron:    /api/cron/expire-reports — daily at 01:00 UTC (vercel.json)
 ### Next.js Redirect in Server Actions
 `redirect()` throws an error with message `"NEXT_REDIRECT"`. If your server action has a try-catch, you MUST re-throw this **BEFORE any rollback logic**: `if (err.message === "NEXT_REDIRECT") throw err;` — otherwise rollback code will delete successfully uploaded files.
 
-### Server Actions in Network Tab
-Server Actions appear as `fetch` requests in the browser Network tab, not as POST requests to a named endpoint. This is expected Next.js behavior — the response body contains the serialized return value.
+### Pemeriksaan jaringan
+
+Data awal diambil saat render server. Filter, paginasi, dan mutasi bisnis tampil di tab Network sebagai panggilan REST. Login, pendaftaran dan pemulihan kata sandi menggunakan Server Actions.
 
 ### Report Visibility Rules
-- **User-facing listings** (dashboard, lost-items, found-items): Only show `VERIFIED` and `CLAIMED`
+- **User-facing listings** (dashboard, lost-items, found-items): Hanya tampilkan `VERIFIED`, `AWAITING_PICKUP` dan `CLAIMED`
 - **My Reports** page: Show ALL statuses (user can see their own PENDING/REJECTED)
 - **Admin reports page**: Show ALL statuses (admin sees everything)
 
 ### Comment Visibility Rules
-- **Comments are PUBLIC** — all authenticated users can see and write comments on any report/claim
+- Komentar laporan mengikuti akses laporan. Komentar klaim hanya untuk pengklaim terkait dan admin.
 - A disclaimer warning is shown: "Don't mention specific item characteristics to prevent false claims"
 - Users can delete their own comments, admins can delete any comment
 
@@ -86,86 +87,16 @@ Found Match is a separate model from Claim — it handles the flow where someone
 
 ## 📐 Patterns to Follow
 
-### New Admin Page Pattern
-```
-app/(admin)/admin/{feature}/
-├── page.tsx                          # Server: requireAdmin() + fetch data
-└── _components/
-    └── {feature}-client.tsx          # Client: interactivity + modals
-```
+### Struktur fitur
 
-### New User Page Pattern
-```
-app/(main)/dashboard/{feature}/
-├── page.tsx                          # Server: requireAuth() + fetch data
-└── _components/
-    └── {feature}-client.tsx          # Client: interactivity
-```
+Baca [panduan arsitektur](docs/architecture/README.md) dan [indeks API](docs/architecture/api.md). Alias `@/` menunjuk ke `src/`.
 
-### New Server Action Pattern
-```typescript
-"use server";
-import { requireAuth } from "@/lib/utils/auth-guard";
-import { prisma } from "@/lib/prisma/client";
-import { mySchema } from "@/lib/validations/my.schema";
-
-export async function myAction(formData: FormData) {
-  try {
-    const { user, profile } = await requireAuth();
-    
-    // Validate — convert null to undefined for optional fields!
-    const parsed = mySchema.parse({
-      required: formData.get("required") as string,
-      optional: (formData.get("optional") as string) || undefined,
-    });
-    
-    // Business checks
-    ...
-    
-    // Atomic mutation
-    await prisma.$transaction(async (tx) => {
-      // Main operation
-      await tx.myModel.create({ data: {...} });
-      // Audit
-      await tx.auditLog.create({ data: { action: "...", actorId: user.id, ... } });
-      // Notification (if needed)
-      await tx.notification.create({ data: {...} });
-    });
-    
-    return { success: true };
-  } catch (err: any) {
-    if (err.message === "NEXT_REDIRECT") throw err; // Don't catch redirects!
-    console.error("myAction error:", err);
-    return { success: false, error: "User-friendly message" };
-  }
-}
-```
-
-### File Upload Pattern
-```typescript
-// 1. Validate MIME type against allowlist
-if (!ALLOWED_TYPES.includes(file.type)) return error;
-
-// 2. Validate file size
-if (file.size > MAX_SIZE) return error;
-
-// 3. Validate magic bytes (anti-spoofing)
-const isValid = await validateImageMagicBytes(file, file.type);
-if (!isValid) return error;
-
-// 4. Generate safe filename
-const fileName = `${prefix}-${Date.now()}-${randomId()}.${ext}`;
-
-// 5. Upload to Supabase Storage
-const { data, error } = await supabaseAdmin.storage
-  .from(bucketName)
-  .upload(fileName, file, { contentType: file.type });
-
-// 6. Get public URL
-const { data: { publicUrl } } = supabaseAdmin.storage
-  .from(bucketName)
-  .getPublicUrl(data.path);
-```
+- Letakkan halaman pengguna pada `src/app/(user)/dashboard/` dan halaman admin pada `src/app/(admin)/admin/`. Periksa sesi, muat data awal dari kueri fitur, lalu tampilkan komponen fitur.
+- Tempatkan UI, pemanggilan HTTP, hook, validasi, tipe serta backend masing-masing di `src/features/<fitur>/`. Simpan komponen lintas fitur di `src/components/`. Hindari impor antarhalaman.
+- Letakkan penangan HTTP di `src/app/api/`. Gunakan `endpoint` untuk memeriksa hak akses dan menerjemahkan kesalahan. Gunakan skema Zod yang sama untuk filter SSR dan REST.
+- Gunakan `*.query.ts` untuk kueri, `*.service.ts` untuk perubahan bisnis, dan `*.api.ts` untuk pemanggilan browser. Berkas server memakai `server-only`. Aksi autentikasi menggunakan `*.action.ts` dan direktif `"use server"`.
+- Tulis komentar kode berbahasa Indonesia. Pertahankan direktif alat dan kode hasil generator.
+- Lakukan pemeriksaan dengan `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` dan `npm run test:smoke`.
 
 ### Serialization Pattern (Server → Client)
 ```typescript
@@ -240,7 +171,7 @@ Before marking any feature as done:
 5. Test with USER role
 6. Test error cases (invalid input, unauthorized access)
 7. Check Prisma logs for N+1 queries
-8. Verify all server actions have auth guards
+8. Verify protected pages and endpoints enforce access checks
 
 ---
 
@@ -248,22 +179,22 @@ Before marking any feature as done:
 
 | File | Purpose |
 |------|---------|
-| `middleware.ts` | Route protection (auth + admin checks) |
-| `lib/utils/auth-guard.ts` | Server-side auth guards (`requireAuth`, `requireAdmin`) |
-| `lib/supabase/admin.ts` | Service role client (NEVER expose to client) |
-| `lib/supabase/server.ts` | SSR Supabase client (per-request) |
-| `lib/utils/constants.ts` | All system constants (bucket names, audit actions, notification types) |
+| `src/proxy.ts` | Route protection (auth + admin checks) |
+| `src/server/auth/guard.ts` | Server-side auth guards (`requireAuth`, `requireAdmin`) |
+| `src/lib/supabase/admin.ts` | Service role client (NEVER expose to client) |
+| `src/lib/supabase/server.ts` | SSR Supabase client (per-request) |
+| `src/constants/index.ts` | All system constants (bucket names, audit actions, notification types) |
 | `prisma/schema.prisma` | Database schema (source of truth) |
 | `prisma/seed.ts` | Database seeding script |
 | `scripts/setup-storage.ts` | Supabase Storage bucket creation |
-| `components/shared/` | Reusable UI components |
-| `next.config.ts` | Security headers + Server Action config |
+| `src/components/shared/` | Reusable UI components |
+| `next.config.ts` | Security headers + image configuration |
 | `vercel.json` | Cron job schedule for report expiration |
-| `app/api/cron/expire-reports/route.ts` | Cron: expire VERIFIED reports > 30 days |
-| `lib/actions/admin-claim.actions.ts` | Approve/reject/complete + manual claim for guests |
-| `lib/actions/found-match.actions.ts` | User submits "I found this lost item" |
-| `lib/actions/admin-found-match.actions.ts` | Admin: approve/reject/confirm-received/complete found match |
-| `lib/actions/announcement.actions.ts` | Announcement CRUD with image upload |
+| `src/app/api/cron/expire-reports/route.ts` | Cron: expire VERIFIED reports > 30 days |
+| `src/features/claims/server/admin-claims.service.ts` | Approve/reject/complete + manual claim for guests |
+| `src/features/found-matches/server/found-matches.service.ts` | User submits "I found this lost item" |
+| `src/features/found-matches/server/admin-found-matches.service.ts` | Admin: approve/reject/confirm-received/complete found match |
+| `src/features/announcements/server/announcements.service.ts` | Announcement CRUD with image upload |
 
 ---
 

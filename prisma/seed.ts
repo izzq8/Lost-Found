@@ -1,5 +1,5 @@
 // prisma/seed.ts
-// Seed data awal untuk sistem Lost & Found SMK Forward Nusantara
+// Isi data awal untuk sistem Lost & Found SMK Forward Nusantara.
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import { nanoid } from "nanoid";
 import "dotenv/config";
 
-// Gunakan DIRECT_URL untuk seed (bukan pooled connection)
+// Gunakan koneksi langsung DIRECT_URL untuk pengisian data awal.
 const pool = new Pool({ connectionString: process.env.DIRECT_URL });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
@@ -19,9 +19,15 @@ const supabaseAdmin = createClient(
 );
 
 async function main() {
+  const adminPassword = process.env.DEMO_SEED_ADMIN_PASSWORD;
+  const studentPassword = process.env.DEMO_SEED_STUDENT_PASSWORD;
+  if (!adminPassword || !studentPassword) {
+    throw new Error("Isi DEMO_SEED_ADMIN_PASSWORD dan DEMO_SEED_STUDENT_PASSWORD di env pengembangan.");
+  }
+
   console.log("🌱 Seeding database...");
 
-  // 1. Super Admin (buat di Supabase Auth + profile di DB)
+  // 1. Buat akun admin utama di Supabase Auth dan profilnya di basis data
   const adminEmail = "admin@smkforwardnusantara.sch.id";
 
   // Cek apakah sudah ada
@@ -40,7 +46,7 @@ async function main() {
     const { data: adminAuth, error } =
       await supabaseAdmin.auth.admin.createUser({
         email: adminEmail,
-        password: "Admin@2026!",
+        password: adminPassword,
         email_confirm: true,
         user_metadata: {
           name: "Super Admin",
@@ -57,7 +63,7 @@ async function main() {
     console.log("✅ Super Admin dibuat di Supabase Auth");
   }
 
-  // Upsert profile admin
+  // Buat atau perbarui profil admin.
   await prisma.profile.upsert({
     where: { id: adminId },
     create: {
@@ -72,8 +78,8 @@ async function main() {
   });
   console.log("✅ Profile Admin tersimpan di database");
 
-  // 2. Enrollment Codes (Siswa & Guru)
-  // Cek apakah sudah ada active code
+  // 2. Buat kode pendaftaran untuk siswa dan guru
+  // Periksa apakah sudah ada kode aktif.
   const existingSiswaCode = await prisma.enrollmentCode.findFirst({
     where: { type: "SISWA", status: "ACTIVE" },
   });
@@ -114,8 +120,8 @@ async function main() {
   console.log(`   Siswa : ${siswaCode}`);
   console.log(`   Guru  : ${guruCode}`);
 
-  // 3. Kategori Barang (dengan placeholder imageUrl)
-  // Admin harus upload gambar kategori via panel admin setelah deployment
+  // 3. Buat kategori barang dengan gambar sementara
+  // Admin mengunggah gambar kategori melalui panel admin setelah penerapan aplikasi.
   const categories = [
     {
       name: "Elektronik",
@@ -168,8 +174,8 @@ async function main() {
   }
   console.log(`✅ ${categories.length} Kategori dibuat`);
 
-  // 4. Dummy Data for UI (Reports, Announcements, Notifications)
-  // Buat Dummy User Siswa untuk jadi pelapor
+  // 4. Siapkan data contoh untuk laporan, pengumuman, dan notifikasi
+  // Buat akun siswa contoh sebagai pelapor.
   let demoSiswaId: string;
   const demoSiswaEmail = "siswa.demo@smkforwardnusantara.sch.id";
   const { data: existingSiswa } = await supabaseAdmin.auth.admin.listUsers();
@@ -180,7 +186,7 @@ async function main() {
   } else {
     const { data: authSiswa } = await supabaseAdmin.auth.admin.createUser({
       email: demoSiswaEmail,
-      password: "Password123!",
+      password: studentPassword,
       email_confirm: true,
       user_metadata: { name: "Ahmad Rizki (Demo)", role: "USER", jabatan: "SISWA" }
     });
@@ -196,7 +202,7 @@ async function main() {
     update: {}
   });
 
-  // Dummy Announcement
+  // Pengumuman contoh
   const existingAnnouncements = await prisma.announcement.count();
   if (existingAnnouncements === 0) {
     await prisma.announcement.create({
@@ -204,17 +210,17 @@ async function main() {
         title: "Jadwal Piket Keamanan April 2026",
         content: "Berikut jadwal piket keamanan untuk bulan April 2026. Harap semua petugas mengecek jadwal masing-masing.",
         publishAt: new Date(),
-        expiredAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // +30 days
+        expiredAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // Tambahkan 30 hari.
         createdBy: adminId
       }
     });
     console.log("✅ Dummy Announcement dibuat");
   }
 
-  // Dummy Reports
+  // Laporan contoh
   const existingReports = await prisma.report.count();
   if (existingReports === 0) {
-    // Cari kategori IDs
+    // Cari ID kategori.
     const kElektronik = await prisma.category.findUnique({ where: { name: "Elektronik" } });
     const kDompet = await prisma.category.findUnique({ where: { name: "Uang / Dompet" } });
     const kAlatTulis = await prisma.category.findUnique({ where: { name: "Alat Tulis" } });
@@ -252,8 +258,7 @@ async function main() {
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log("📋 Ringkasan:");
   console.log(`   Admin email    : ${adminEmail}`);
-  console.log(`   Admin password : Admin@2026! (GANTI SETELAH DEPLOY!)`);
-  console.log(`   Siswa Dummy    : ${demoSiswaEmail} (Password123!)`);
+  console.log(`   Siswa Dummy    : ${demoSiswaEmail}`);
   console.log(`   Enrollment Siswa: ${siswaCode}`);
   console.log(`   Enrollment Guru : ${guruCode}`);
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
