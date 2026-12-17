@@ -16,8 +16,8 @@ Students & teachers report lost/found items, admins verify reports, users claim 
 | Language | TypeScript (strict) |
 | CSS | Tailwind CSS v4 |
 | Database | PostgreSQL (Supabase) via Prisma ORM v7 |
-| Auth | Supabase Auth + middleware route guard |
-| Storage | Supabase Storage (public buckets) |
+| Auth | Supabase Auth + proxy + server guards |
+| Storage | Supabase Storage (private media and public assets) |
 | Charts | Recharts v3 |
 | Validation | Zod v4 |
 | Forms | React Hook Form + @hookform/resolvers |
@@ -28,109 +28,29 @@ Students & teachers report lost/found items, admins verify reports, users claim 
 
 ## 🏗️ Architecture
 
-### Route Groups
-```
-app/
-├── (auth)/          # Login, Register, Forgot Password (public)
-│   ├── login/
-│   ├── register/
-│   └── forgot-password/
-├── (main)/          # User dashboard (requires auth)
-│   └── dashboard/
-│       ├── page.tsx              # Home dashboard
-│       ├── lost-items/           # Browse lost items + [id] detail
-│       ├── found-items/          # Browse found items + [id] detail
-│       ├── report/               # Create report (lost/found)
-│       ├── claim/                # Submit claim for an item
-│       ├── my-reports/           # User's own reports
-│       ├── my-claims/            # User's own claims
-│       ├── notifications/        # Full notifications page
-│       └── profile/              # Profile & password change
-├── (admin)/         # Admin panel (requires ADMIN role)
-│   └── admin/
-│       ├── page.tsx              # Admin dashboard (stats + charts)
-│       ├── reports/              # Report moderation + [id] detail + guest mode
-│       ├── claims/               # Claim processing + [id] detail + manual claim
-│       ├── users/                # User management + create-admin
-│       ├── password-requests/    # Password reset processing
-│       ├── categories/           # Category CRUD with image upload
-│       ├── enrollment/           # Enrollment code management
-│       ├── announcements/        # Announcement CRUD with image + date pickers
-│       ├── audit-log/            # Audit trail viewer (search, filter, paginate)
-│       └── export/               # Report export (PDF + Excel)
-└── api/             # API routes
-    └── cron/
-        └── expire-reports/      # Daily cron: expire VERIFIED reports after 30 days
-```
+### Struktur fitur
 
-### Key Directories
-```
-lib/
-├── actions/         # Server Actions (all "use server" files)
-│   ├── report.actions.ts         # Report CRUD + image upload
-│   ├── claim.actions.ts          # Online claim submission
-│   ├── comment.actions.ts        # Comments on reports/claims
-│   ├── admin.actions.ts          # Admin: user mgmt, enrollment, export
-│   ├── admin-claim.actions.ts    # Admin: approve/reject/complete + manual claim
-│   ├── found-match.actions.ts    # User: submit "I found this lost item"
-│   ├── admin-found-match.actions.ts # Admin: approve/reject/confirm/complete found match
-│   ├── announcement.actions.ts   # Announcement CRUD + image upload
-│   ├── user.actions.ts           # User profile updates
-│   └── notification.actions.ts   # Notifications: fetch, mark-read
-├── prisma/          # Prisma client singleton
-├── supabase/        # Supabase clients (server SSR + admin service role)
-├── validations/     # Zod schemas
-│   ├── report.schema.ts
-│   ├── claim.schema.ts
-│   ├── comment.schema.ts
-│   ├── found-match.schema.ts
-│   └── announcement.schema.ts
-├── utils/
-│   ├── auth-guard.ts   # requireAuth(), requireAdmin()
-│   ├── constants.ts    # System-wide constants (notification types, audit actions, buckets)
-│   └── audit-logger.ts # Audit log helper
-├── types/           # TypeScript type definitions
-└── utils.ts         # cn() helper (clsx + tailwind-merge)
+Baca [panduan arsitektur](docs/architecture/README.md) dan [indeks API](docs/architecture/api.md). Alias `@/` menunjuk ke `src/`.
 
-components/
-├── shared/          # Reusable components (used across pages)
-│   ├── page-hero.tsx
-│   ├── item-card.tsx
-│   ├── stat-card.tsx
-│   ├── status-badge.tsx
-│   ├── category-icon.tsx
-│   └── comment-section.tsx
-├── admin/           # Admin-specific layout components
-├── layout/          # Shared layout components (sidebar, topbar, user-nav-client)
-├── forms/           # Form components
-└── ui/              # Base UI primitives
-```
-
-### Data Flow
-```
-User Action → Client Component → Server Action → Prisma Transaction → DB
-                                      ↓
-                              Auth Guard (requireAuth / requireAdmin)
-                              Zod Validation
-                              Magic Bytes Check (for uploads)
-                              Supabase Storage Upload
-                              AuditLog + Notification creation
-```
-
----
+- Letakkan halaman pengguna pada `src/app/(user)/dashboard/` dan halaman admin pada `src/app/(admin)/admin/`. Periksa sesi, muat data awal dari kueri fitur, lalu tampilkan komponen fitur.
+- Tempatkan UI, pemanggilan HTTP, hook, validasi, tipe serta backend masing-masing di `src/features/<fitur>/`. Simpan komponen lintas fitur di `src/components/`. Hindari impor antarhalaman.
+- Letakkan penangan HTTP di `src/app/api/`. Gunakan `endpoint` untuk memeriksa hak akses dan menerjemahkan kesalahan. Gunakan skema Zod yang sama untuk filter SSR dan REST.
+- Gunakan `*.query.ts` untuk kueri, `*.service.ts` untuk perubahan bisnis, dan `*.api.ts` untuk pemanggilan browser. Berkas server memakai `server-only`. Aksi autentikasi menggunakan `*.action.ts` dan direktif `"use server"`.
+- Tulis komentar kode berbahasa Indonesia. Pertahankan direktif alat dan kode hasil generator.
+- Lakukan pemeriksaan dengan `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` dan `npm run test:smoke`.
 
 ## 🔐 Security Rules (MUST FOLLOW)
 
 ### 1. Authentication & Authorization
-- **Every server action** MUST start with `requireAuth()` or `requireAdmin()`
+- Periksa sesi dan peran pada halaman dan API yang dilindungi.
 - **Never trust client data** — always re-validate on server
-- Middleware (`middleware.ts`) handles route-level protection
-- Admin routes check `user_metadata.role` in middleware + `profile.role` in server actions (defense in depth)
+- Proxy (`src/proxy.ts`) handles route-level protection
+- Admin routes check `user_metadata.role` in proxy + `profile.role` in server guards (defense in depth)
 - `requireAdmin()` calls `requireAuth()` internally — no bypass possible
 
 ### 2. Input Validation (Zod)
 - **All user input** must be validated with Zod schemas before database operations
-- Schemas live in `lib/validations/` — reuse them, don't inline validation
+- Schemas live in `src/features/<fitur>/schemas/` — reuse them, don't inline validation
 - Use `.trim()` on string inputs to prevent whitespace abuse
 - File uploads: validate MIME type, file size, AND magic bytes (see below)
 - **FormData.get() returns `null`** for missing fields — convert to `undefined` before Zod: `(formData.get("x") as string) || undefined`
@@ -186,12 +106,10 @@ const IMAGE_SIGNATURES = {
 - Requires Upstash Redis for serverless deployment on Vercel
 
 ### 8. Data Privacy
-- **Report photos are PRIVATE** — only visible to reporter + admin
-- Public users see **category icons** (uploaded by admin) instead of actual item photos
-- **Comments are PUBLIC** — all authenticated users can see and write comments on any report/claim. A disclaimer warns users not to mention specific item characteristics.
-- Never expose `reporter.email` in public-facing API responses
-- Passwords are managed by Supabase Auth (bcrypt hashing) — never stored in our DB
-- **Listing pages only show VERIFIED/AWAITING_PICKUP/CLAIMED reports** — PENDING items are NOT visible to regular users
+- Foto LOST tersedia bagi pengguna yang berhak melihat laporan. Daftar umum FOUND menampilkan ikon kategori. Detail FOUND memberikan foto asli kepada pelapor, admin, dan pengklaim berstatus APPROVED atau COMPLETED. Saring di server sebelum membuat URL bertanda tangan.
+- Komentar laporan mengikuti akses laporan. Komentar klaim hanya dapat diakses oleh pengklaim terkait dan admin.
+- Jangan tampilkan email pelapor atau kontak tamu pada API umum.
+- Supabase Auth menangani kata sandi. Daftar umum hanya memuat VERIFIED, AWAITING_PICKUP dan CLAIMED.
 
 ### 9. Atomic Transactions
 - **All state-changing operations** that touch multiple tables MUST use `prisma.$transaction()`
@@ -213,39 +131,9 @@ const IMAGE_SIGNATURES = {
 
 ## 🧩 Coding Conventions
 
-### File Naming
-- Pages: `page.tsx` (Next.js convention)
-- Client components: `kebab-case.tsx` in `_components/` folder
-- Server actions: `kebab-case.actions.ts` in `lib/actions/`
-- Validations: `kebab-case.schema.ts` in `lib/validations/`
+### Penamaan dan batas modul
 
-### Component Pattern
-```
-app/(group)/route/
-├── page.tsx                  # Server Component (data fetching + auth guard)
-└── _components/
-    └── client-component.tsx  # Client Component ("use client", interactivity)
-```
-
-- **Server components** fetch data with Prisma, apply auth guards, and serialize data
-- **Client components** receive serialized data as props (no Date objects, use ISO strings)
-- **Never import Prisma in client components**
-
-### Server Action Pattern
-```typescript
-"use server";
-export async function myAction(formData: FormData) {
-  // 1. Auth guard
-  const { user, profile } = await requireAuth();
-  // 2. Extract & validate input
-  const data = schema.parse({ ... });
-  // 3. Business logic checks
-  // 4. Atomic transaction (DB + audit + notification)
-  await prisma.$transaction(async (tx) => { ... });
-  // 5. Return result
-  return { success: true };
-}
-```
+Gunakan kebab-case untuk nama berkas dan PascalCase untuk komponen React. Ikuti [contoh alur Klaim Admin](docs/architecture/README.md). Jangan mengekspor modul khusus server melalui modul yang diimpor browser.
 
 ### Navigation Pattern
 - Use `router.back()` for back buttons so navigation returns to the user's actual origin
@@ -263,13 +151,9 @@ export async function myAction(formData: FormData) {
 - All interactive elements MUST have `cursor-pointer`
 - Mobile-first responsive design (`sm:`, `md:`, `lg:` breakpoints)
 
-### Error Handling
-- Server actions return `{ success: boolean; error?: string }` — never throw
-- Client components show errors in red alert boxes: `bg-red-50 text-red-600 rounded-xl border border-red-100`
-- Use try-catch in all server actions with `console.error` for debugging
-- Never expose internal error details to the client
+### Penanganan kesalahan
 
----
+Gunakan `HttpError` untuk status akses, validasi, data yang tidak ditemukan dan konflik. Pertahankan rincian kesalahan per kolom untuk formulir. Jangan mengirim pesan internal Prisma atau Supabase kepada klien.
 
 ## 📊 Database Schema (Key Models)
 
@@ -318,13 +202,14 @@ guestPhone      String?     # Filled when isGuest = true
 
 | Bucket | Purpose | Max Size | Public |
 |--------|---------|----------|--------|
-| `report-images` | Photos of lost/found items | 5MB | Yes |
-| `claim-images` | Evidence photos for claims | 5MB | Yes |
-| `found-match-images` | Photos for found match reports | 5MB | Yes |
+| `report-images` | Photos of lost/found items | 5MB | No |
+| `claim-images` | Evidence photos for claims | 5MB | No |
+| `found-match-images` | Photos for found match reports | 5MB | No |
+| `upload-staging` | Unggahan sementara | 5MB | No |
 | `category-images` | Category icons (uploaded by admin) | 2MB | Yes |
 | `announcement-images` | Announcement banners | 5MB | Yes |
 
-Setup script: `npx tsx scripts/setup-storage.ts`
+Skrip `npx tsx scripts/setup-storage.ts` membuat bucket baru dan mempertahankan akses bucket yang sudah ada. Periksa pengaturan aktual saat migrasi.
 
 ---
 
@@ -333,7 +218,7 @@ Setup script: `npx tsx scripts/setup-storage.ts`
 ### Fase 1-4: Foundation (DONE)
 - [x] Project scaffolding, Prisma schema, Supabase integration
 - [x] Auth flow (login, register with enrollment code, forgot password)
-- [x] Middleware route protection
+- [x] Proxy route protection
 - [x] Database seeding
 
 ### Fase 5: User Dashboard (DONE)
@@ -343,7 +228,7 @@ Setup script: `npx tsx scripts/setup-storage.ts`
 - [x] Claim submission with evidence
 - [x] My Reports & My Claims tracking
 - [x] Comment system (on reports & claims)
-- [x] Photo privacy (category icon for public, real photo for owner/admin)
+- [x] Photo visibility by report type, role and claim status
 - [x] Profile page
 - [x] Notifications full page (`/dashboard/notifications`) with grouped display
 
@@ -374,7 +259,7 @@ Setup script: `npx tsx scripts/setup-storage.ts`
 - [x] Manual claim page was missing → created full implementation with guest support
 
 ### Remaining (Deferred)
-- [ ] Found Match feature (`FoundMatch` model + admin UI + user button) — see `Docs/Implementation-Plan/Found Match.md`
+- [ ] Found Match feature (`FoundMatch` model + admin UI + user button) — see the [historical fixes plan](docs/plans/archive/2026-05-06-9-issues-found-match-claim-fixes.md)
 - [ ] Guest Report by admin (admin creates report on behalf of guest without account)
 - [ ] Rate limiting (needs Upstash Redis for Vercel serverless)
 - [ ] E2E testing with Playwright (separate phase)
@@ -389,14 +274,14 @@ Setup script: `npx tsx scripts/setup-storage.ts`
 - [ ] Implement rate limiting on auth endpoints
 - [ ] Implement rate limiting on report/claim creation
 - [ ] Add CAPTCHA on registration (optional)
-- [x] Audit all server actions for proper auth guards
+- [x] Audit protected routes and server services for proper auth guards
 - [ ] Review Supabase RLS policies
 - [ ] Set `SUPABASE_SERVICE_ROLE_KEY` in server-only env (never expose to client)
 - [ ] Enable Supabase Auth email confirmation for production
 - [ ] Set up proper CORS headers
 - [ ] Run `npm audit` and fix vulnerabilities
 - [x] Test with different roles (USER, ADMIN) to verify access control
-- [x] Verify photo privacy (non-owner cannot see report images)
+- [x] Verify LOST and FOUND visibility for each role
 - [x] Cron job endpoint protected with CRON_SECRET Bearer token
 
 ---
@@ -424,11 +309,9 @@ npx tsx scripts/setup-storage.ts
 npm run build
 ```
 
-### Seed Credentials
-| Role | Email | Password |
-|------|-------|----------|
-| Admin | `admin@smkforwardnusantara.sch.id` | `Admin@2026!` |
-| Demo Siswa | `siswa.demo@smkforwardnusantara.sch.id` | `Password123!` |
+### Akun seed
+
+Untuk akun awal, isi `SEED_ADMIN_EMAIL` dan `SEED_ADMIN_PASSWORD` di `.env.local`. Seed demo untuk pengembangan menggunakan `DEMO_SEED_ADMIN_PASSWORD` dan `DEMO_SEED_STUDENT_PASSWORD`.
 
 ### Enrollment Codes (from seed)
 | Type | Code |
@@ -444,5 +327,4 @@ npm run build
 - Tech Spec: `Docs/Planning/4-Tech-Spec.md`
 - Mockups: `Docs/Planning/3-Mockup.md`
 - Figma mockups: `mockup/` directory
-- Implementation plans: `Docs/Implementation-Plan/`
-  - Found Match: `Docs/Implementation-Plan/Found Match.md`
+- Rencana implementasi: [indeks dan arsip](docs/plans/README.md)

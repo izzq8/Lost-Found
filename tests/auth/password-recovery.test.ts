@@ -6,7 +6,7 @@ import {
   normalizeRecoveryEmail,
   resolveRecoveryAppUrl,
   validateResetPasswordInput,
-} from "../../lib/auth/password-recovery";
+} from "../../src/features/password-reset/password-recovery";
 
 describe("password recovery helpers", () => {
   it("normalizes submitted recovery emails", () => {

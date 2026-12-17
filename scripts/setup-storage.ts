@@ -1,4 +1,4 @@
-// Script untuk membuat storage buckets yang dibutuhkan di Supabase
+// Skrip untuk membuat bucket penyimpanan yang dibutuhkan di Supabase.
 // Jalankan: npx tsx scripts/setup-storage.ts
 
 import { createClient } from "@supabase/supabase-js";
@@ -12,14 +12,20 @@ const supabaseAdmin = createClient(
 
 const BUCKETS = [
   {
+    name: "upload-staging",
+    public: false,
+    allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
+    fileSizeLimit: 5 * 1024 * 1024,
+  },
+  {
     name: "report-images",
-    public: true,
+    public: false,
     allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
     fileSizeLimit: 5 * 1024 * 1024, // 5MB
   },
   {
     name: "claim-images",
-    public: true,
+    public: false,
     allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
     fileSizeLimit: 5 * 1024 * 1024,
   },
@@ -37,7 +43,7 @@ const BUCKETS = [
   },
   {
     name: "found-match-images",
-    public: true,
+    public: false,
     allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
     fileSizeLimit: 5 * 1024 * 1024,
   },
@@ -50,14 +56,10 @@ async function main() {
     const { data: existing } = await supabaseAdmin.storage.getBucket(bucket.name);
 
     if (existing) {
-      console.log(`⚠️  Bucket '${bucket.name}' sudah ada, skip.`);
-      // Update bucket settings
-      await supabaseAdmin.storage.updateBucket(bucket.name, {
-        public: bucket.public,
-        allowedMimeTypes: bucket.allowedMimeTypes,
-        fileSizeLimit: bucket.fileSizeLimit,
-      });
-      console.log(`   → Settings diperbarui.`);
+      if (existing.public !== bucket.public) {
+        console.warn("Periksa pengaturan akses bucket sebelum migrasi", bucket.name);
+        process.exitCode = 1;
+      }
       continue;
     }
 
@@ -68,6 +70,7 @@ async function main() {
     });
 
     if (error) {
+      process.exitCode = 1;
       console.error(`❌ Gagal membuat bucket '${bucket.name}':`, error.message);
     } else {
       console.log(`✅ Bucket '${bucket.name}' berhasil dibuat (public: ${bucket.public})`);

@@ -8,15 +8,12 @@ const nextConfig: NextConfig = {
         hostname: "*.supabase.co",
         pathname: "/storage/v1/object/public/**",
       },
+      { protocol: "https", hostname: "*.supabase.co", pathname: "/storage/v1/object/sign/**" },
     ],
   },
   experimental: {
-    // Naikkan batas body Server Actions untuk upload foto (maks 3 × 5MB)
-    serverActions: {
-      bodySizeLimit: '16mb',
-    },
-    // Naikkan batas RSC payload agar halaman dengan banyak data tidak 1MB limit
-    largePageDataBytes: 128 * 1024, // 128KB (default adalah 128KB, tapi eksplisit lebih aman)
+    // Sesuaikan batas ukuran data RSC untuk halaman dengan banyak data.
+    largePageDataBytes: 128 * 1024, // Tetapkan batas bawaan 128 KB secara eksplisit.
   },
   async headers() {
     return [
