@@ -151,14 +151,6 @@ export async function updateAnnouncement(formData: FormData) {
         return { success: false, error: "File gambar tidak valid." };
       }
 
-      // Hapus gambar lama.
-      if (existing.imageUrl) {
-        const oldPath = existing.imageUrl.split("/").pop();
-        if (oldPath) {
-          await supabaseAdmin.storage.from(STORAGE_BUCKETS.ANNOUNCEMENT_IMAGES).remove([oldPath]);
-        }
-      }
-
       const ext = imageFile.type.split("/")[1] === "jpeg" ? "jpg" : imageFile.type.split("/")[1];
       const fileName = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
@@ -198,6 +190,14 @@ export async function updateAnnouncement(formData: FormData) {
         },
       });
     });
+
+    if (existing.imageUrl && imageUrl !== existing.imageUrl) {
+      const oldPath = existing.imageUrl.split("/").pop();
+      if (oldPath) {
+        await supabaseAdmin.storage.from(STORAGE_BUCKETS.ANNOUNCEMENT_IMAGES).remove([oldPath])
+          .catch(() => console.error("Gagal membersihkan gambar pengumuman lama."));
+      }
+    }
 
     revalidatePath("/admin/announcements");
     revalidatePath("/dashboard");

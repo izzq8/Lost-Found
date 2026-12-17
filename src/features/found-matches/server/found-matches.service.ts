@@ -1,5 +1,6 @@
 import { conflict } from "@/server/http/errors";
 import "server-only";
+import { completeImageUploads, removeUploadedImages } from "@/server/storage/upload-batch";
 import { requireAuth } from "@/server/auth/guard";
 import { prisma } from "@/server/database/client";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -170,19 +171,13 @@ export async function submitFoundMatch(
   }
 
   // Unggah gambar.
-  const uploadedImages: { url: string; fileName: string }[] = [];
-  if (imageBuffers.length > 0) {
-    const uploadResults = await Promise.all(
-      imageBuffers.map((img) => {
-        const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
-        const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
-        return uploadFoundMatchImage(img.buffer, fileName, img.type);
-      })
-    );
-    for (const result of uploadResults) {
-      if (result) uploadedImages.push(result);
-    }
-  }
+  const uploadedImages = await completeImageUploads("found-match-images",
+    imageBuffers.map((img) => {
+      const ext = img.name.split(".").pop()?.toLowerCase() ?? "jpg";
+      const fileName = `${userId}/${Date.now()}-${nanoid(6)}.${ext}`;
+      return uploadFoundMatchImage(img.buffer, fileName, img.type);
+    })
+  );
 
   // 7. Buat FoundMatch dalam satu transaksi
   try {
@@ -255,11 +250,7 @@ export async function submitFoundMatch(
   } catch (err) {
 
     // Hapus gambar yang sudah diunggah jika proses gagal.
-    if (uploadedImages.length > 0) {
-      await supabaseAdmin.storage
-        .from("found-match-images")
-        .remove(uploadedImages.map((img) => img.fileName));
-    }
+    await removeUploadedImages("found-match-images", uploadedImages);
 
     throw err;
   }

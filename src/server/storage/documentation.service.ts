@@ -2,6 +2,7 @@ import "server-only";
 import { requireAdmin } from "@/server/auth/guard";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { nanoid } from "nanoid";
+import { HttpError } from "@/server/http/errors";
 
 /**
  * layanan server untuk mengunggah foto ke Supabase Storage.
@@ -42,7 +43,7 @@ export async function uploadDocumentationPhoto(
 
     if (uploadError || !data) {
       console.error("Photo upload error:", uploadError);
-      return { success: false, error: "Gagal mengunggah foto. Silakan coba lagi." };
+      throw new HttpError(503, "Penyimpanan foto sedang tidak tersedia. Coba unggah kembali.");
     }
 
     const { data: { publicUrl } } = supabaseAdmin.storage
@@ -51,6 +52,7 @@ export async function uploadDocumentationPhoto(
 
     return { success: true, url: publicUrl };
   } catch (err) {
+    if (err instanceof HttpError) throw err;
     console.error("uploadDocumentationPhoto error:", err);
     return { success: false, error: "Terjadi kesalahan saat mengunggah." };
   }

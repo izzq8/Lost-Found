@@ -102,14 +102,9 @@ export default function CategoriesClient({ categories }: { categories: CategoryI
 
     const formData = new FormData();
     formData.set("name", name);
+    if (selectedFile) formData.set("image", selectedFile);
 
     if (modal === "create") {
-      if (!selectedFile) {
-        setError("Gambar kategori wajib diunggah.");
-        setLoading(false);
-        return;
-      }
-      formData.set("image", selectedFile);
       const result = await createCategory(formData);
       if (result.success) {
         resetModal();
@@ -119,9 +114,6 @@ export default function CategoriesClient({ categories }: { categories: CategoryI
       }
     } else if (modal === "edit" && editId) {
       formData.set("categoryId", editId);
-      if (selectedFile) {
-        formData.set("image", selectedFile);
-      }
       const result = await updateCategory(formData);
       if (result.success) {
         resetModal();
@@ -145,10 +137,7 @@ export default function CategoriesClient({ categories }: { categories: CategoryI
     setLoading(false);
   };
 
-  const canSubmit =
-    name.trim().length > 0 &&
-    (modal === "create" ? !!selectedFile : true) &&
-    !loading;
+  const canSubmit = name.trim().length > 0 && !loading;
 
   return (
     <div className="flex flex-col gap-6">
@@ -363,7 +352,9 @@ export default function CategoriesClient({ categories }: { categories: CategoryI
               <div className="flex flex-col gap-1.5">
                 <label className="text-sm font-semibold text-slate-700">
                   Gambar / Ikon Kategori
-                  {modal === "edit" && <span className="text-xs font-normal text-slate-400 ml-1">(opsional, biarkan kosong jika tidak ingin mengubah)</span>}
+                  <span className="text-xs font-normal text-slate-400 ml-1">
+                    {modal === "edit" ? "(opsional, kosongkan untuk mempertahankan gambar)" : "(opsional)"}
+                  </span>
                 </label>
 
                 <input
