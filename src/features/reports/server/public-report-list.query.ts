@@ -5,7 +5,6 @@ import { prisma } from "@/server/database/client";
 import {
   getPublicStatusesForGroup,
   PUBLIC_ACTIVE_REPORT_STATUSES,
-  PUBLIC_DONE_REPORT_STATUSES,
 } from "@/features/reports/server/report-visibility";
 import {
   buildPaginationMeta,
@@ -41,11 +40,10 @@ export interface PublicReportListResult
   counts: {
     all: number;
     active: number;
-    done: number;
   };
   filters: {
     q: string;
-    status: "all" | "active" | "done";
+    status: "all" | "active";
     categories: string[];
   };
 }
@@ -63,7 +61,7 @@ function parseCategories(category: string | undefined) {
 }
 
 function normalizeStatusGroup(status: string | undefined) {
-  if (status === "active" || status === "done") return status;
+  if (status === "active") return status;
   return "all";
 }
 
@@ -116,16 +114,13 @@ export async function getPublicReportList({
     in: getPublicStatusesForGroup(statusGroup),
   });
 
-  const [totalItems, activeCount, doneCount, reports, categories] =
+  const [totalItems, activeCount, reports, categories] =
     await Promise.all([
       prisma.report.count({
         where: withStatus(baseWhere, { in: getPublicStatusesForGroup("all") }),
       }),
       prisma.report.count({
         where: withStatus(baseWhere, { in: [...PUBLIC_ACTIVE_REPORT_STATUSES] }),
-      }),
-      prisma.report.count({
-        where: withStatus(baseWhere, { in: [...PUBLIC_DONE_REPORT_STATUSES] }),
       }),
       prisma.report.findMany({
         where: listWhere,
@@ -177,7 +172,6 @@ export async function getPublicReportList({
     counts: {
       all: totalItems,
       active: activeCount,
-      done: doneCount,
     },
     filters: {
       q: search,

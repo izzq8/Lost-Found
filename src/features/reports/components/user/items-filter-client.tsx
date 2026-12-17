@@ -10,7 +10,7 @@ import { MultiSelectDropdown } from "@/components/shared/multi-select-dropdown";
 import { ItemCard } from "@/features/reports/components/item-card";
 import type { PaginationMeta } from "@/types/pagination";
 
-type TabKey = "all" | "active" | "done";
+type TabKey = "all" | "active";
 
 interface ReportData {
   id: string;
@@ -27,7 +27,7 @@ interface Props {
   reportType: "lost" | "found";
   items: ReportData[];
   categories: { name: string }[];
-  counts: { all: number; active: number; done: number };
+  counts: { all: number; active: number };
   filters: { q: string; status: TabKey; categories: string[] };
   pagination: PaginationMeta;
 }
@@ -60,7 +60,6 @@ export function ItemsFilterClient({ reportType, initial }: {
   const tabs: { key: TabKey; label: string; count: number }[] = [
     { key: "all", label: "Semua", count: counts.all },
     { key: "active", label: "Aktif", count: counts.active },
-    { key: "done", label: "Selesai", count: counts.done },
   ];
 
   const categoryOptions = useMemo(
